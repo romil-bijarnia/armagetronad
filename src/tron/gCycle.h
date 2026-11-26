@@ -192,6 +192,7 @@ class gCycle: public gCycleMovement
     friend class gCycleChatBot;
     std::unique_ptr< gCycleChatBot > chatBot_;
 
+    gRealColor networkColor_; //!< Original spawn colour, independent of the local preset.
     int requestedVisualStyle_ = -1;
     bool RefreshVisuals();
 
@@ -222,6 +223,7 @@ public:
 
     gRealColor color_;
     gRealColor trailColor_;
+    void RefreshColor();
 
     // smooth corrections
     // pos is always the correct simulated position; the displayed position is calculated as pos + correctPosSmooth

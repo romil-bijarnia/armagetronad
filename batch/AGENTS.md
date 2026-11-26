@@ -63,6 +63,7 @@ For AI and CI use, `test_builds.sh` provides a canonical way to build and test t
 
 - `test_builds.sh` - Canonical script for building and testing with multiple configurations
   - Environment variables for customization: TEST_ONLY, BUILD_ONLY, FORCE_RECONFIGURE, VERBOSE, COVERAGE, DOXYGEN, JOBS
+  - `client_no_glew` builds the graphical client without the optional OpenGL extension library.
   - Each configuration builds in a separate `/build/test_<name>` directory
   - Returns exit code equal to number of failed configurations
   

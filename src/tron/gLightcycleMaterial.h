@@ -446,10 +446,12 @@ public:
         Scope(Scope const&) = delete;
         Scope& operator=(Scope const&) = delete;
 
+        bool IsActive() const { return active_; }
+
     private:
+        bool active_ = false;
 #ifdef HAVE_GLEW
         GLint previous_ = 0;
-        bool active_ = false;
 #endif
     };
 };

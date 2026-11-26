@@ -127,6 +127,7 @@ protected:
     const tString title;
     const tOutput help;
     bool changed;
+    unsigned assignments_ = 0;
     tAccessLevel requiredLevel; //!< access level required to change this setting
     tAccessLevel setLevel;      //!< access level of the user making the last change to this setting
 
@@ -158,6 +159,9 @@ public:
     tString const & GetTitle() const {
         return title;
     }
+
+    //! Counts accepted value assignments, including an explicit write of the current value.
+    unsigned Assignments() const { return assignments_; }
 
     tAccessLevel GetRequiredLevel() const { return requiredLevel; }
     tAccessLevel GetSetLevel() const { return setLevel; }
@@ -369,6 +373,7 @@ public:
             }
             
             *target = val;
+            ++assignments_;
             changed = true;
         }
         else
@@ -419,6 +424,8 @@ public:
                         SetVal( dummy );
                     }
                 }
+                else if (Writable())
+                    ++assignments_;
         }
         else
         {

@@ -245,7 +245,7 @@ public:
     virtual void NewObject();                     // called when we control a new object
     virtual void RightBeforeDeath(int triesLeft); // is called right before the vehicle gets destroyed.
 
-    virtual void Color( REAL&r, REAL&g, REAL&b ) const;
+    virtual tShortColor IndividualColor() const;
 
     //! creates a netobject form sync data
     gAIPlayer( Game::AIPlayerSync const & sync, nSenderInfo const & sender );

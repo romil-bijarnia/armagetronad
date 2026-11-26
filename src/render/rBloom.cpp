@@ -36,6 +36,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "rRender.h"
 #include "rGL.h"
 #include "rScreen.h"
+#include "rViewport.h"
 #include "tConfiguration.h"
 #include "tConsole.h"
 
@@ -74,10 +75,21 @@ struct Target
     int width = 0, height = 0;
 };
 
-GLuint sceneTexture = 0; // copy of the finished scene, screen size
-int sceneWidth = 0, sceneHeight = 0;
-Target glowTarget, scratchTarget;     // narrow glow, normally a quarter of the screen
-Target haloTarget, haloScratchTarget; // wide halo, half the narrow glow's resolution
+struct Buffers
+{
+    Target scene, glow, scratch, halo, haloScratch;
+};
+
+// The three-player layouts alternate between two viewport sizes every frame.
+Buffers buffers[2];
+int recentBuffers = 0;
+Buffers& ForViewport(int width, int height)
+{
+    Target const& scene = buffers[recentBuffers].scene;
+    if (scene.width != width || scene.height != height)
+        recentBuffers = 1 - recentBuffers;
+    return buffers[recentBuffers];
+}
 GLuint brightProgram = 0, blurProgram = 0, compositeProgram = 0;
 GLint brightTexel = -1, brightThreshold = -1, brightTaps = -1, blurStep = -1;
 GLint compositeIntensity = -1, compositeHalo = -1, compositeVignette = -1, compositeDither = -1;
@@ -335,14 +347,14 @@ void Unload()
     brightProgram = blurProgram = compositeProgram = 0;
     brightTexel = brightThreshold = brightTaps = blurStep = -1;
     compositeIntensity = compositeHalo = compositeVignette = compositeDither = -1;
-    if (sceneTexture)
-        glDeleteTextures(1, &sceneTexture);
-    sceneTexture = 0;
-    sceneWidth = sceneHeight = 0;
-    Destroy(glowTarget);
-    Destroy(scratchTarget);
-    Destroy(haloTarget);
-    Destroy(haloScratchTarget);
+    for (auto& b : buffers)
+    {
+        Destroy(b.scene);
+        Destroy(b.glow);
+        Destroy(b.scratch);
+        Destroy(b.halo);
+        Destroy(b.haloScratch);
+    }
     failed = false;
     reported = false;
 }
@@ -354,7 +366,7 @@ int Shrink(int height)
     return height < 720 ? 2 : 4;
 }
 
-bool Prepare(int width, int height)
+bool Prepare(Buffers& b, int width, int height)
 {
     if (!brightProgram)
     {
@@ -393,25 +405,25 @@ bool Prepare(int width, int height)
         compositeDither = glGetUniformLocation(compositeProgram, "ditherStrength");
         glUseProgram(0);
     }
-    if (sceneWidth != width || sceneHeight != height)
+    if (b.scene.width != width || b.scene.height != height)
     {
-        if (!sceneTexture)
-            glGenTextures(1, &sceneTexture);
-        Allocate(sceneTexture, width, height);
-        sceneWidth = width;
-        sceneHeight = height;
+        if (!b.scene.texture)
+            glGenTextures(1, &b.scene.texture);
+        Allocate(b.scene.texture, width, height);
+        b.scene.width = width;
+        b.scene.height = height;
     }
     int shrink = Shrink(height);
     int glowWidth = (width + shrink - 1) / shrink, glowHeight = (height + shrink - 1) / shrink;
-    if (glowTarget.width != glowWidth || glowTarget.height != glowHeight)
+    if (b.glow.width != glowWidth || b.glow.height != glowHeight)
     {
-        if (!Create(glowTarget, glowWidth, glowHeight) || !Create(scratchTarget, glowWidth, glowHeight))
+        if (!Create(b.glow, glowWidth, glowHeight) || !Create(b.scratch, glowWidth, glowHeight))
             return false;
     }
     int haloWidth = (glowWidth + 1) / 2, haloHeight = (glowHeight + 1) / 2;
-    if (haloTarget.width != haloWidth || haloTarget.height != haloHeight)
+    if (b.halo.width != haloWidth || b.halo.height != haloHeight)
     {
-        if (!Create(haloTarget, haloWidth, haloHeight) || !Create(haloScratchTarget, haloWidth, haloHeight))
+        if (!Create(b.halo, haloWidth, haloHeight) || !Create(b.haloScratch, haloWidth, haloHeight))
             return false;
     }
     return true;
@@ -440,12 +452,9 @@ static rCallbackBeforeScreenModeChange sr_bloomUnload(&Unload);
 
 } // namespace
 
-void sr_Bloom()
+void sr_Bloom(rViewport& view)
 {
     if (!sr_bloom || !sr_glOut || failed || sr_bloomIntensity <= 0)
-        return;
-    int width = sr_screenWidth, height = sr_screenHeight;
-    if (width < 8 || height < 8)
         return;
     if (!GLEW_VERSION_2_0 || !GLEW_EXT_framebuffer_object)
     {
@@ -460,7 +469,14 @@ void sr_Bloom()
 
     {
         BloomState state;
-        if (!Prepare(width, height) || glGetError() != GL_NO_ERROR)
+        view.Select();
+        GLint viewport[4];
+        glGetIntegerv(GL_VIEWPORT, viewport);
+        int width = viewport[2], height = viewport[3];
+        if (width < 8 || height < 8)
+            return;
+        Buffers& b = ForViewport(width, height);
+        if (!Prepare(b, width, height) || glGetError() != GL_NO_ERROR)
         {
             Fail("the glow shaders or buffers could not be created");
             return;
@@ -468,8 +484,8 @@ void sr_Bloom()
 
         // 1. grab the finished scene (a multisampled window is resolved by the copy)
         state.BindScene();
-        glBindTexture(GL_TEXTURE_2D, sceneTexture);
-        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+        glBindTexture(GL_TEXTURE_2D, b.scene.texture);
+        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, viewport[0], viewport[1], width, height);
 
         glDisable(GL_DEPTH_TEST);
         glDepthMask(GL_FALSE);
@@ -494,27 +510,27 @@ void sr_Bloom()
         glEnable(GL_TEXTURE_2D);
 
         // 2. bright parts, glow buffer size
-        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, glowTarget.framebuffer);
-        glViewport(0, 0, glowTarget.width, glowTarget.height);
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, b.glow.framebuffer);
+        glViewport(0, 0, b.glow.width, b.glow.height);
         glUseProgram(brightProgram);
         glUniform2f(brightTexel, 1.f / width, 1.f / height);
         glUniform1f(brightThreshold, Clamp(sr_bloomThreshold, .001f, 1.f));
         glUniform1i(brightTaps, Shrink(height) / 2);
-        glBindTexture(GL_TEXTURE_2D, sceneTexture);
+        glBindTexture(GL_TEXTURE_2D, b.scene.texture);
         Quad();
 
         // 3. a tight core plus a lower-resolution halo. Scale the radius continuously
         // with the picture height, including when the buffer divisor changes.
         float radiusPixels = Clamp(sr_bloomRadius, .1f, 4.f) * 4.f * height / 1080.f;
-        float coreRadius = radiusPixels * glowTarget.height / height;
-        float haloRadius = radiusPixels * 4.f * haloTarget.height / height;
-        Blur(glowTarget, scratchTarget, glowTarget, coreRadius);
-        Blur(glowTarget, haloScratchTarget, haloTarget, haloRadius);
+        float coreRadius = radiusPixels * b.glow.height / height;
+        float haloRadius = radiusPixels * 4.f * b.halo.height / height;
+        Blur(b.glow, b.scratch, b.glow, coreRadius);
+        Blur(b.glow, b.haloScratch, b.halo, haloRadius);
 
         // 4. Combine the scene copy and glow with a scalar colour-preserving
         // shoulder. The complete result replaces the old window pixels.
         state.BindScene();
-        glViewport(0, 0, width, height);
+        glViewport(viewport[0], viewport[1], width, height);
         glDisable(GL_BLEND);
         glUseProgram(compositeProgram);
         glUniform1f(compositeIntensity, Clamp(sr_bloomIntensity, 0.f, 16.f));
@@ -522,11 +538,11 @@ void sr_Bloom()
         glUniform1f(compositeVignette, Clamp(sr_bloomVignette, 0.f, 1.f));
         glUniform1f(compositeDither, sr_dither ? 1.f : 0.f);
         glActiveTexture(GL_TEXTURE2);
-        glBindTexture(GL_TEXTURE_2D, sceneTexture);
+        glBindTexture(GL_TEXTURE_2D, b.scene.texture);
         glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, haloTarget.texture);
+        glBindTexture(GL_TEXTURE_2D, b.halo.texture);
         glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, glowTarget.texture);
+        glBindTexture(GL_TEXTURE_2D, b.glow.texture);
         Quad();
     }
 
@@ -536,7 +552,7 @@ void sr_Bloom()
 
 #else // HAVE_GLEW
 
-void sr_Bloom()
+void sr_Bloom(rViewport&)
 {
 }
 
@@ -544,7 +560,7 @@ void sr_Bloom()
 
 #else // DEDICATED
 
-void sr_Bloom()
+void sr_Bloom(rViewport&)
 {
 }
 

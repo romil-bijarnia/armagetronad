@@ -106,3 +106,5 @@ The engine heavily uses the tools library for data structures and utilities. It 
 ## Legacy presentation hooks
 
 The game registers `se_LegacyGraphics()` through `se_RegisterLegacyGraphicsFunc`, following the moviepack callback boundary. Engine code must not link directly to game globals. `RenderEarly` supplies depth-tested ribbon edges before translucent objects. `eCameraMotion.h` smooths presentation direction without changing simulation steering.
+
+Keep team-mixed player colours independent of the local graphics settings. Only the renderer requests individual colours; cycle labels use the display tint without changing names sent to other players.

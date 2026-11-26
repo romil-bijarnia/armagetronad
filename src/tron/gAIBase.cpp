@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 */
 
 #include "gAIBase.h"
+#include "gAIPalette.h"
 #include "gStuff.h"
 #include "gArena.h"
 #include "eGrid.h"
@@ -1075,30 +1076,7 @@ void gAIPlayer::BreakWall(const gCycleMovement *a, REAL aDist)
 
 // which eWall is detected?
 
-#define MAXAI_COLOR 13
-
 static int current_ai;
-static REAL rgb_ai[MAXAI_COLOR][3]={
-                                       {1,.2,.2},
-                                       {.2,1,.2},
-                                       {.2,.2,1},
-                                       {1,1,.2},
-                                       {1,.2,1},
-                                       {.2,1,1},
-                                       {1,.6,.2},
-                                       {1,.2,.6},
-                                       {.6,.2,1},
-                                       {.2,.6,1},
-                                       {1,1,1},
-                                       {.2,.2,.2},
-                                       {.5,.5,.5}
-                                   };
-
-// Local opponents use the warm spectrum from the Legacy reference against the
-// cyan human rider. These are the players' real colours, so bikes, walls, names
-// and the minimap agree. This palette does not affect the classic presentation.
-static REAL const rgb_lightcycle[MAXAI_COLOR][3] = {
-    {1, .34, .02}, {1, .58, .02}, {1, .16, .015}, {1, .45, .025}, {.90, .23, .02}, {.90, .50, .025}, {.80, .20, .01}, {1, .65, .035}, {1, .40, .04}, {.80, .36, .02}, {1, .54, .035}, {.88, .14, .025}, {.95, .29, .03}};
 
 static nNetObjectDescriptor<gAIPlayer,Game::AIPlayerSync> gAIPlayer_init(330);
 
@@ -1138,15 +1116,14 @@ gAIPlayer::gAIPlayer():
     log       = NULL;
 
     // find a good color
-    REAL const(*palette)[3] = sg_blacklightVisuals ? rgb_lightcycle : rgb_ai;
 
-    current_ai=(current_ai+1) % MAXAI_COLOR;
+    current_ai=(current_ai+1) % gAIPalette::Count;
     int take_ai=current_ai;
     int try_ai=current_ai;
 
     REAL maxmindist=-10000;
 
-    for(int i=MAXAI_COLOR-1;i>=0;i--){
+    for(int i=gAIPalette::Count-1;i>=0;i--){
         REAL mindist=4;
         REAL score=0;
         for (int j=se_PlayerNetIDs.Len()-1;j>=-1;j--){
@@ -1166,20 +1143,21 @@ gAIPlayer::gAIPlayer():
             }
             else // last case: j = -1. Test against floor color
             {
-                se_FloorColor(R, G, B);
+                // A network bot's colour is shared with every client. Use the
+                // dedicated server's black reference, not a listen host's local floor.
+                R = G = B = 0;
+                if (sn_GetNetState() == nSTANDALONE)
+                    se_FloorColor(R, G, B);
             }
             REAL dist =
-                fabs(R - palette[try_ai][0]) +
-                fabs(G - palette[try_ai][1]) +
-                fabs(B - palette[try_ai][2]);
+                fabs(R - gAIPalette::entries[try_ai].stock[0]) +
+                fabs(G - gAIPalette::entries[try_ai].stock[1]) +
+                fabs(B - gAIPalette::entries[try_ai].stock[2]);
 
             score+=exp(-dist*dist*4);
 
             if (dist<mindist){
                 mindist=dist;
-                /*	   con << c->r << ":" << rgb_ai[try_ai][0] << '\t'
-                	   << c->g << ":" << rgb_ai[try_ai][1] << '\t'
-                	   << c->b << ":" << rgb_ai[try_ai][2] << '\t' << dist << '\n'; */
             }
         }
         //con << "md=" << mindist << "\n\n";
@@ -1195,12 +1173,10 @@ gAIPlayer::gAIPlayer():
 
 
 
-        try_ai = ((try_ai+1) % MAXAI_COLOR);
+        try_ai = ((try_ai+1) % gAIPalette::Count);
     }
 
-    color.r_ = static_cast<int>(palette[take_ai][0] * 15);
-    color.g_ = static_cast<int>(palette[take_ai][1] * 15);
-    color.b_ = static_cast<int>(palette[take_ai][2] * 15);
+    color = gAIPalette::ToShort(gAIPalette::entries[take_ai].stock);
 
     ping = 0;
     pingCharity = 300;
@@ -3150,9 +3126,9 @@ void gAIPlayer::Timestep(REAL time){
 }
 
 
-void gAIPlayer::Color( REAL&a_r, REAL&a_g, REAL&a_b ) const
+tShortColor gAIPlayer::IndividualColor() const
 {
-    ePlayerNetID::Color( a_r, a_g, a_b );
+    return sg_LegacyGraphics() ? gAIPalette::Legacy(color) : color;
 }
 
 gAIPlayer::~gAIPlayer()

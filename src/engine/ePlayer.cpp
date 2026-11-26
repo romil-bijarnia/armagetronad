@@ -155,7 +155,6 @@ static void se_RefreshPlayerColors()
     for (int i = se_PlayerNetIDs.Len() - 1; i >= 0; --i)
     {
         ePlayerNetID* player = se_PlayerNetIDs(i);
-        player->UpdateName();
         eCallbackPlayerColor::Exec(player);
     }
 }
@@ -8787,7 +8786,7 @@ nProtoBuf const * ePlayerNetID::ExtractControl( Network::NetObjectControl const 
 
 void ePlayerNetID::Color( REAL&a_r, REAL&a_g, REAL&a_b ) const
 {
-    if (!se_IndividualPlayerColors() && (static_cast<bool>(currentTeam)) &&
+    if (static_cast<bool>(currentTeam) &&
         (currentTeam->IsHuman() || currentTeam->TeamNamedAfterColor()))
     {
         REAL w = 5;
@@ -8820,6 +8819,14 @@ void ePlayerNetID::Color( REAL&a_r, REAL&a_g, REAL&a_b ) const
         a_g = color.g_/15.0;
         a_b = color.b_/15.0;
     }
+}
+
+void ePlayerNetID::AppendCycleLabel(tColoredString& label, tColor const& tint) const
+{
+    if (se_IndividualPlayerColors())
+        label << tColoredString::ColorString(tint.r_, tint.g_, tint.b_) << nameFromServer_ << "0xRESETT";
+    else
+        label << *this;
 }
 
 void ePlayerNetID::TrailColor( REAL&a_r, REAL&a_g, REAL&a_b ) const

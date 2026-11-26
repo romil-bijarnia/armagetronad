@@ -1404,16 +1404,16 @@ void RenderAllViewports(eGrid *grid){
 				conf->Select(i);
 				rViewport *act=conf->Port(i);
 				if (act && ePlayer::PlayerConfig(p))
+				{
 					ePlayer::PlayerConfig(p)->Render();
+					sr_Bloom(*act);
+				}
 				else con << "hey! viewport " << i << " does not exist!\n";
 			} else {
 				cameras(i)->SetRenderInCockpit(false);
 			}
 
         }
-
-        // every viewport's scene is complete and nothing flat is drawn yet: let it glow
-        sr_Bloom();
 
         // glDisable( GL_FOG );
     }

@@ -1,5 +1,6 @@
 #include "doctest.h"
 #include "gCycleVisuals.h"
+#include "gAIPalette.h"
 #include "rScreen.h"
 #include "MockConsole.h"
 
@@ -40,6 +41,17 @@ struct ResourceFixture
     }
 };
 } // namespace
+
+TEST_CASE("Legacy maps a stock bot colour locally and preserves custom bot colours")
+{
+    tShortColor stock(15, 15, 15);
+    auto warm = gAIPalette::Legacy(stock);
+    CHECK(warm.r_ > warm.g_);
+    CHECK(warm.g_ > warm.b_);
+    CHECK(stock == tShortColor(15, 15, 15));
+    tShortColor custom(1, 2, 4);
+    CHECK(gAIPalette::Legacy(custom) == custom);
+}
 
 TEST_CASE("Replacing a moviepack presentation commits its model type and textures together")
 {

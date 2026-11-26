@@ -122,4 +122,4 @@ Build produces `libtools.a` static library. Includes `defs.h` for global definit
 
 ## Configuration lifecycle
 
-`tCallbackConfigLoad` observes Begin, User, Defaults and Complete phases in `st_LoadConfig`. Resource-specific preference restoration belongs in Defaults, before explicit autoexec overrides. The tools layer dispatches these callbacks without depending on game or rendering code.
+`tCallbackConfigLoad` observes Begin, User, Defaults and Complete phases in `st_LoadConfig`. Resource-specific preference restoration belongs in Defaults, before explicit autoexec overrides. Record and replay each startup phase before running its callbacks so nested includes cannot consume later settings. Typed settings count successful assignments, including explicit writes of the current value, so consumers can distinguish user overrides from defaults.

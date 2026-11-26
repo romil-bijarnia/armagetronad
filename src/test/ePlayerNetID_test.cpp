@@ -1,5 +1,7 @@
 #include "doctest.h"
 #include "ePlayer.h"
+#include "eTeam.h"
+#include "ConfItemTempValue.h"
 
 #include "tDefer.h"
 #include "MockConsole.h"
@@ -70,6 +72,25 @@ TEST_SUITE("ePlayerNetID")
                 CHECK(player->ID() > 0);
             }
         }
+    }
+
+    TEST_CASE("Individual rider colours do not change the team colour used by the server")
+    {
+        MockConsole quiet;
+        ConfItemTempValue<bool> individual("INDIVIDUAL_PLAYER_COLORS");
+        individual.SetValue(false);
+        auto team = tRefPtr<eTeam>::Make();
+        auto rider = tRefPtr<ePlayerNetID>::Make();
+        team->AddPlayer(rider);
+        // Choose a personal colour different from the already assigned team colour.
+        rider->color = team->R() > 7 ? tShortColor(0, 0, 15) : tShortColor(15, 0, 0);
+        tColor mixed, actual;
+        rider->Color(mixed.r_, mixed.g_, mixed.b_);
+        REQUIRE(mixed.r_ != doctest::Approx(rider->color.r_ / 15.f));
+        individual.SetValue(true);
+        rider->Color(actual.r_, actual.g_, actual.b_);
+        CHECK(actual == mixed);
+        CHECK(rider->IndividualColor() == rider->color);
     }
 
     TEST_CASE("Scoring system")

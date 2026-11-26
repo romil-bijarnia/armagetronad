@@ -2118,28 +2118,38 @@ void sg_RefreshPlayerCycleColor(ePlayerNetID* player)
     // initialization below handles that case without touching uninitialized textures.
     if (!cycle || cycle->GOID() < 0)
         return;
-    gRealColor body, trail;
-    player->Color(body.r_, body.g_, body.b_);
-    player->TrailColor(trail.r_, trail.g_, trail.b_);
-    sg_ValidateCycleColours(body, trail);
-    if (cycle->color_ == body && cycle->trailColor_ == trail)
-        return;
-    cycle->color_ = body;
-    cycle->trailColor_ = trail;
-#ifndef DEDICATED
-    if (cycle->customTexture)
-        cycle->customTexture->SetColor(body);
-    if (cycle->bodyTex)
-        cycle->bodyTex->SetColor(body);
-    if (cycle->wheelTex)
-        cycle->wheelTex->SetColor(body);
-    // Wall lists contain the colour, so invalidate only on an actual change.
-    rDisplayList::ClearAll();
-#endif
+    cycle->RefreshColor();
 }
 
 static eCallbackPlayerColor sg_playerCycleColorChanged(&sg_RefreshPlayerCycleColor);
 } // namespace
+
+void gCycle::RefreshColor()
+{
+    gRealColor bodyColor = networkColor_;
+    if (se_IndividualPlayerColors() && Player())
+    {
+        tShortColor rgb = Player()->IndividualColor();
+        bodyColor = gRealColor(rgb.r_ / 15.f, rgb.g_ / 15.f, rgb.b_ / 15.f);
+    }
+    gRealColor trail = bodyColor;
+    sg_ValidateCycleColours(bodyColor, trail);
+    if (color_ == bodyColor && trailColor_ == trail)
+        return;
+    color_ = bodyColor;
+    trailColor_ = trail;
+#ifndef DEDICATED
+    if (requestedVisualStyle_ < 0)
+        return;
+    if (customTexture)
+        customTexture->SetColor(color_);
+    if (bodyTex)
+        bodyTex->SetColor(color_);
+    if (wheelTex)
+        wheelTex->SetColor(color_);
+    rDisplayList::ClearAll();
+#endif
+}
 
 bool gCycle::RefreshVisuals()
 {
@@ -2148,8 +2158,8 @@ bool gCycle::RefreshVisuals()
                                                                     : 0;
     if (requestedVisualStyle_ == requested)
         return body || customModel;
+    RefreshColor();
     requestedVisualStyle_ = requested;
-    sg_RefreshPlayerCycleColor(Player());
     gCycleVisuals visuals(color_);
     if (!visuals.LoadModel(requested == 2))
     {
@@ -2223,27 +2233,11 @@ void gCycle::MyInitAfterCreation(){
         }
     }
 
-    if (sn_GetNetState() != nCLIENT || (se_IndividualPlayerColors() && player))
-    {
-        if(!player)
-        { // distribute AI colors
-            // con << current_ai << ':' << take_ai << ':' << maxmindist <<  "\n\n\n";
-            color_.r_=1;
-            color_.g_=1;
-            color_.b_=1;
-
-            trailColor_.r_=1;
-            trailColor_.g_=1;
-            trailColor_.b_=1;
-        }
-        else
-        {
-            player->Color(color_.r_,color_.g_,color_.b_);
-            player->TrailColor(trailColor_.r_,trailColor_.g_,trailColor_.b_);
-        }
-
-        sg_ValidateCycleColours(color_, trailColor_);
-    }
+    if (sn_GetNetState() != nCLIENT && player)
+        player->Color(networkColor_.r_, networkColor_.g_, networkColor_.b_);
+#ifdef DEDICATED
+    RefreshColor();
+#endif
 
     // load model and texture
 #ifndef DEDICATED
@@ -4268,14 +4262,17 @@ void gCycleWallsDisplayListManager::RenderPassWithState(eCamera const* camera, g
     // Dynamic uniforms are set once per cycle, outside its cached wall lists.
     if (energy)
         cycle->UpdateRenderPose();
-    eCoord facing(std::cos(cycle->renderMotion_.Yaw()), std::sin(cycle->renderMotion_.Yaw()));
-    REAL modelScale = .5f * sg_LightcycleScale();
-    REAL rearDistance = modelScale * (1.5f - gLightcycleModel::RearEmitterX());
-    eCoord emitter = cycle->PredictPosition() - facing * rearDistance +
-                     eCoord(cycle->renderMotion_.VisualOffsetX(), cycle->renderMotion_.VisualOffsetY());
-    gLightwallMaterial::Scope flow(energy && textured,
-                                   se_GameTime(), cycle->GetDistance() / 2.5f, emitter.x, emitter.y, facing.x, facing.y, modelScale,
-                                   gLightcycleModel::RearAxle - gLightcycleModel::RearEmitterX(), gLightcycleModel::ModelWheelRadius(0), cycle->renderMotion_.Bank());
+    gLightwallMaterial::Scope flow;
+    if (energy && textured)
+    {
+        eCoord facing(std::cos(cycle->renderMotion_.Yaw()), std::sin(cycle->renderMotion_.Yaw()));
+        REAL modelScale = .5f * sg_LightcycleScale();
+        REAL rearX = gLightcycleModel::RearEmitterX();
+        eCoord emitter = cycle->PredictPosition() - facing * (modelScale * (1.5f - rearX)) +
+                         eCoord(cycle->renderMotion_.VisualOffsetX(), cycle->renderMotion_.VisualOffsetY());
+        flow.Bind(se_GameTime(), cycle->GetDistance() / 2.5f, emitter.x, emitter.y, facing.x, facing.y, modelScale,
+                  gLightcycleModel::RearAxle - rearX, gLightcycleModel::ModelWheelRadius(0), cycle->renderMotion_.Bank());
+    }
     bool const premultiplied = gLightwallMaterial::IsActive();
     static bool previousPremultiplied = premultiplied;
     if (previousPremultiplied != premultiplied)
@@ -4497,7 +4494,7 @@ void gCycle::Render(const eCamera *cam){
                                                                    gLightcycleModel::ModelWheelRadius(0), sg_LightcycleScale());
                     REAL frontAngle = gLightcycleMotion::WheelAngle(GetDistance(),
                                                                     gLightcycleModel::ModelWheelRadius(1), sg_LightcycleScale());
-                    gLightcycleModel::Render(color_.r_, color_.g_, color_.b_, rearAngle, frontAngle);
+                    gLightcycleModel::Render(color_.r_, color_.g_, color_.b_, rearAngle, frontAngle, material.IsActive());
                 }
                 else
                 {
@@ -4952,7 +4949,7 @@ void gCycle::RenderName( const eCamera* cam ) {
         rTextField::SetBlendColor(tColor(1,1,1,alpha));
         tColoredString name;
         if(sg_displayColoredNameOverCycles)
-            name << *this->player;
+            this->player->AppendCycleLabel(name, color_);
         else
             name << this->player->GetName();
         // A white plate behind a dark name glares over the black arena; the
@@ -5152,18 +5149,8 @@ gCycle::gCycle( Game::CycleSync const & sync, nSenderInfo const & sender )
     spawnTime_ = se_GameTime() + 100;
     dirSpawn = dirDrive;
 
-    color_.ReadSync( sync.color() );
-    trailColor_ = color_;
-
-    if (se_IndividualPlayerColors() && player)
-    {
-        // Native clients can display each rider's RGB even when the server
-        // sends a team-mixed cycle colour. Missing players retain the sync fallback.
-        player->Color(color_.r_, color_.g_, color_.b_);
-        player->TrailColor(trailColor_.r_, trailColor_.g_, trailColor_.b_);
-    }
-
-    sg_ValidateCycleColours(color_, trailColor_);
+    networkColor_.ReadSync(sync.color());
+    color_ = trailColor_ = networkColor_;
 
     // set last time so that the first read_sync will not think this is old
     lastTimeAnim = lastTime = -EPS;
@@ -5180,7 +5167,7 @@ void gCycle::WriteSync(  Game::CycleSync & sync, bool init ) const
 
     if ( init )
     {
-        color_.WriteSync( *sync.mutable_color() );
+        networkColor_.WriteSync(*sync.mutable_color());
     }
 
    lastSyncGameTime_ = lastTime;

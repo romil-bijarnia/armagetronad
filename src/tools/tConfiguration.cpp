@@ -425,8 +425,51 @@ tCallbackConfigLoad::tCallbackConfigLoad(Callback* callback)
 {
 }
 
+static char const* const recordingSection = "CONFIG";
+// Startup markers are recorded as comments, so older readers simply ignore them.
+// An unmarked recording's first CONFIG line must remain available for playback.
+static tString st_firstConfigLine;
+static bool st_LoadPlaybackUntil(bool print, char const* boundary);
+
 void tCallbackConfigLoad::Exec(tConfigLoadPhase phase)
 {
+    static bool phased = false;
+    if (phase == tConfigLoadPhase::Begin)
+    {
+        static tString const begin("# CONFIG_BEGIN");
+        st_firstConfigLine.Clear();
+        if (tRecorder::IsPlayingBack())
+        {
+            phased = tRecorder::Playback(recordingSection, st_firstConfigLine) && st_firstConfigLine == begin;
+            if (phased)
+                st_firstConfigLine.Clear();
+        }
+        else
+            phased = anchor_ != nullptr;
+
+        if (phased)
+            tRecorder::Record(recordingSection, begin);
+    }
+    else if (phase == tConfigLoadPhase::Complete)
+    {
+        tConfItemBase::LoadPlayback();
+        // Old flat startup recordings could leave an implicit preset's terminator
+        // before autoexec. Nested explicit INCLUDEs consume their own terminators.
+        while (!phased && tRecorder::Playback("INCLUDE_END"))
+            tConfItemBase::LoadPlayback();
+    }
+    else if (phased)
+    {
+        char const* boundary = phase == tConfigLoadPhase::User ? "# CONFIG_USER_END" : "# CONFIG_DEFAULTS_END";
+        if (tRecorder::IsPlayingBack())
+        {
+            if (!st_LoadPlaybackUntil(false, boundary))
+                tRecorder::ActivateDesyncedPlayback();
+        }
+        else
+            tRecorder::Record(recordingSection, tString(boundary));
+    }
+
     for (auto* entry = anchor_; entry; entry = entry->Next())
         entry->callback_(phase);
 }
@@ -566,7 +609,6 @@ void tConfItemBase::LoadLine(std::istream &s){
     //  std::cout << line << " lines read.\n";
 }
 
-static char const * recordingSection = "CONFIG";
 
 /*
 bool LoadAllHelper(std::istream * s)
@@ -885,16 +927,23 @@ tString configfile(){
 }
 */
 
-bool tConfItemBase::LoadPlayback( bool print )
+static bool st_LoadPlaybackUntil(bool print, char const* boundary)
 {
     if ( !tRecorder::IsPlayingBack() )
         return false;
 
     // read line from recording
     tString line;
-    while ( tRecorder::Playback( recordingSection, line ) )
+    while (st_firstConfigLine.Size() || tRecorder::Playback(recordingSection, line))
     {
+        if (st_firstConfigLine.Size())
+        {
+            line = st_firstConfigLine;
+            st_firstConfigLine.Clear();
+        }
         tRecorder::Record( recordingSection, line );
+        if (boundary && line == boundary)
+            return true;
         if ( !s_VetoPlayback( line ) )
         {
             // process line
@@ -904,7 +953,12 @@ bool tConfItemBase::LoadPlayback( bool print )
         }
     }
 
-    return true;
+    return boundary == nullptr;
+}
+
+bool tConfItemBase::LoadPlayback(bool print)
+{
+    return st_LoadPlaybackUntil(print, nullptr);
 }
 
 static bool Load( const tPath& path, const char* filename )
@@ -1034,8 +1088,6 @@ void st_LoadConfig( bool printChange )
 
     Load( config, "autoexec.cfg" );
 
-    // load configuration from playback
-    tConfItemBase::LoadPlayback();
     st_settingsFromRecording = tRecorder::IsPlayingBack();
 
     tCallbackConfigLoad::Exec(tConfigLoadPhase::Complete);
@@ -1117,6 +1169,7 @@ void tConfItemLine::ReadVal(std::istream &s){
     }
 
     *target=dummy;
+    ++assignments_;
 }
 
 

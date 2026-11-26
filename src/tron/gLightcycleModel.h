@@ -13,7 +13,7 @@ bool AuthoredAvailable();
 float RearEmitterX();
 float ModelWheelRadius(int wheel);
 float RearProfileX(float height);
-void Render(float r, float g, float b, float rearAngle, float frontAngle);
+void Render(float r, float g, float b, float rearAngle, float frontAngle, bool materialActive);
 #endif
 }
 #endif

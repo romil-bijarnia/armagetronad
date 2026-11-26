@@ -1021,7 +1021,9 @@ static bool lowlevel_sr_InitDisplay(){
         GLint maxTexture = 0, maxRenderbuffer = 0, maxSamples = 0, maxViewport[2] = {0, 0};
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTexture);
         glGetIntegerv(GL_MAX_VIEWPORT_DIMS, maxViewport);
+#if defined(GL_MAX_RENDERBUFFER_SIZE_EXT) || defined(GL_MAX_SAMPLES_EXT)
         char const* extensions = reinterpret_cast<char const*>(glGetString(GL_EXTENSIONS));
+#endif
 #ifdef GL_MAX_RENDERBUFFER_SIZE_EXT
         if (extensions && (std::string(extensions).find("GL_EXT_framebuffer_object") != std::string::npos || std::string(extensions).find("GL_ARB_framebuffer_object") != std::string::npos))
             glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE_EXT, &maxRenderbuffer);

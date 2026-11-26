@@ -52,6 +52,8 @@ public:
 
     void Clear()
     {
+        auto* target = Target();
+        initialAssignments_ = target ? target->Assignments() : 0;
         saved_.clear();
         present_ = false;
     }
@@ -59,7 +61,7 @@ public:
     void CaptureUserPreference()
     {
         auto* target = Target();
-        if (!target || !target->Save())
+        if (!target || target->Assignments() == initialAssignments_)
             return;
         // Ordinary user.cfg entries remain authoritative when edited by hand.
         std::ostringstream value;
@@ -86,6 +88,7 @@ private:
     char const* setting_;
     std::string saved_;
     bool present_ = false;
+    unsigned initialAssignments_ = 0;
 };
 
 AppearancePreference preferences[] = {

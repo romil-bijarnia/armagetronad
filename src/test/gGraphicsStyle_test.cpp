@@ -4,6 +4,8 @@
 #include "gGraphicsStyle.h"
 #include "gStuff.h"
 #include "tConfiguration.h"
+#include "tRecorder.h"
+#include "tRecorderInternal.h"
 
 #include <memory>
 #include <sstream>
@@ -13,6 +15,14 @@
 #ifndef DEDICATED
 namespace
 {
+class ConfigRecording : public tRecording
+{
+public:
+    std::ostringstream stream;
+private:
+    std::ostream& DoGetStream() override { return stream; }
+};
+
 struct StyleFixture
 {
     MockConsole quiet;
@@ -122,11 +132,11 @@ TEST_CASE("Appearance preferences survive loading resource defaults and explicit
     std::string saved = fixture.Save();
     REQUIRE(saved.find("GRAPHICS_PREF_BLOOM_INTENSITY") != std::string::npos);
 
-    tCallbackConfigLoad::Exec(tConfigLoadPhase::Begin);
     fixture.Set("GRAPHICS_STYLE", "-1");
     fixture.Set("BLACKLIGHT_VISUALS", "0");
     fixture.Set("BLOOM_INTENSITY", "0.5");
     fixture.Set("GRID_SIZE", "1");
+    tCallbackConfigLoad::Exec(tConfigLoadPhase::Begin);
     std::istringstream input(saved);
     tConfItemBase::LoadAll(input);
     tCallbackConfigLoad::Exec(tConfigLoadPhase::User);
@@ -144,6 +154,109 @@ TEST_CASE("Appearance preferences survive loading resource defaults and explicit
     tCallbackConfigLoad::Exec(tConfigLoadPhase::Complete);
     CHECK(std::stof(fixture.Value("BLOOM_INTENSITY")) == doctest::Approx(.31));
     CHECK(fixture.Value("BLACKLIGHT_VISUALS") == "1");
+}
+
+TEST_CASE("A sparse user config inherits all unspecified preset values")
+{
+    StyleFixture fixture;
+    sg_SelectGraphicsStyle(0);
+    tCallbackConfigLoad::Exec(tConfigLoadPhase::Begin);
+    std::string cockpit = "Romil/blacklight-1.0.aacockpit.xml";
+    std::string userSettings = "GRAPHICS_STYLE 1\nFLOOR_MIRROR 0\n";
+    SUBCASE("Querying a value does not pin it")
+    {
+        userSettings += "COCKPIT_FILE\n";
+    }
+    SUBCASE("An explicit string equal to the built-in default is an override")
+    {
+        cockpit = "Anonymous/standard-0.0.1.aacockpit.xml";
+        userSettings += "COCKPIT_FILE " + cockpit + "\n";
+    }
+    std::istringstream user(userSettings);
+    tConfItemBase::LoadAll(user);
+    tCallbackConfigLoad::Exec(tConfigLoadPhase::User);
+    tCallbackConfigLoad::Exec(tConfigLoadPhase::Defaults);
+    tCallbackConfigLoad::Exec(tConfigLoadPhase::Complete);
+    CHECK(fixture.Value("COCKPIT_FILE") == cockpit);
+    CHECK(fixture.Value("INDIVIDUAL_PLAYER_COLORS") == "1");
+    CHECK(fixture.Value("FLOOR_MIRROR") == "0"); // Explicit, even though it matched Classic.
+}
+
+TEST_CASE("Startup playback applies the saved preset and reaches the following autoexec commands")
+{
+    StyleFixture fixture;
+    int marker = 0;
+    tConfItem<int> item("TEST_GRAPHICS_AUTOEXEC", marker);
+    sg_SelectGraphicsStyle(1);
+    fixture.Set("FLOOR_MIRROR", "0");
+    auto const userConfig = fixture.Save();
+    auto load = [&]()
+    {
+        tCallbackConfigLoad::Exec(tConfigLoadPhase::Begin);
+        std::istringstream user(userConfig);
+        tConfItemBase::LoadAll(user, true);
+        tCallbackConfigLoad::Exec(tConfigLoadPhase::User);
+        tCallbackConfigLoad::Exec(tConfigLoadPhase::Defaults);
+        std::istringstream autoexec("TEST_GRAPHICS_AUTOEXEC 37\n");
+        tConfItemBase::LoadAll(autoexec, true);
+        tCallbackConfigLoad::Exec(tConfigLoadPhase::Complete);
+    };
+
+    std::string recorded;
+    {
+        ConfigRecording recording;
+        load();
+        REQUIRE(marker == 37);
+        tRecorder::Record("AFTER_GRAPHICS_STARTUP");
+        tRecorder::Record("END");
+        recorded = recording.stream.str();
+    }
+    sg_SelectGraphicsStyle(0);
+    marker = 0;
+    {
+        tRecorderImp<tPlayback, std::istringstream> playback(recorded);
+        playback.InitPlayback();
+        load();
+        CHECK(marker == 37);
+        CHECK(fixture.Value("GRAPHICS_STYLE") == "1");
+        CHECK(fixture.Value("FLOOR_MIRROR") == "0");
+        CHECK(tRecorder::Playback("AFTER_GRAPHICS_STARTUP"));
+    }
+}
+
+TEST_CASE("Old flat startup recordings continue past the preset and preserve nested includes")
+{
+    StyleFixture fixture;
+    int inner = 0, outer = 0, tail = 0;
+    tConfItem<int> innerItem("TEST_INNER", inner), outerItem("TEST_OUTER", outer), tailItem("TEST_TAIL", tail);
+    std::string recorded;
+    {
+        ConfigRecording recording;
+        auto command = [](char const* line) { tRecorder::Record("CONFIG", tString(line)); };
+        command("BLACKLIGHT_VISUALS 1");
+        command("GRAPHICS_STYLE 1");
+        tRecorder::Record("INCLUDE_END"); // End of the old startup callback's implicit include.
+        command("SINCLUDE outer.cfg");
+        command("SINCLUDE inner.cfg");
+        command("TEST_INNER 1");
+        tRecorder::Record("INCLUDE_END");
+        command("TEST_OUTER 2");
+        tRecorder::Record("INCLUDE_END");
+        command("TEST_TAIL 3");
+        tRecorder::Record("AFTER_GRAPHICS_STARTUP");
+        tRecorder::Record("END");
+        recorded = recording.stream.str();
+    }
+    tRecorderImp<tPlayback, std::istringstream> playback(recorded);
+    playback.InitPlayback();
+    tCallbackConfigLoad::Exec(tConfigLoadPhase::Begin);
+    tCallbackConfigLoad::Exec(tConfigLoadPhase::User);
+    tCallbackConfigLoad::Exec(tConfigLoadPhase::Defaults);
+    tCallbackConfigLoad::Exec(tConfigLoadPhase::Complete);
+    CHECK(inner == 1);
+    CHECK(outer == 2);
+    CHECK(tail == 3);
+    CHECK(tRecorder::Playback("AFTER_GRAPHICS_STARTUP"));
 }
 
 TEST_CASE("Classic remains selected across old Legacy defaults and quality is unchanged")

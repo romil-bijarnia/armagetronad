@@ -40,6 +40,7 @@ DEBUG_CONFIGURATIONS=(
 
 CONFIGURATIONS=(
     "client:"
+    "client_no_glew:--without-glew"
     "server:--enable-master --enable-dedicated --disable-glout"
     "${DEBUG_CONFIGURATIONS[@]}"
     "minimal:--disable-music --disable-authentication --disable-krawall --disable-respawn --disable-memmanager"

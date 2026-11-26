@@ -12,9 +12,9 @@
 #include "gLightcycleAsset.h"
 #include "gLightcycleProfile.h"
 #include "rTexture.h"
+#include "rScreen.h"
 #include "tConsole.h"
 #ifdef HAVE_GLEW
-#include "rScreen.h"
 #include <map>
 #endif
 
@@ -807,6 +807,7 @@ inline void SetMaterial(Material material, float r, float g, float b)
 {
     GLfloat ambient[4] = {0, 0, 0, 1}, diffuse[4] = {0, 0, 0, 1};
     GLfloat specular[4] = {0, 0, 0, 1}, emission[4] = {0, 0, 0, 1};
+#ifdef HAVE_GLEW
     // Explicit roughness, metal, coat and cloth weights. Inferring these from
     // diffuse colour made the black suit and rubber share the fairing's sheen.
     GLfloat finish[4] = {.65f, 0, 0, 0};
@@ -841,7 +842,6 @@ inline void SetMaterial(Material material, float r, float g, float b)
     default:
         break;
     }
-#ifdef HAVE_GLEW
     if (GLEW_VERSION_1_3)
         glMultiTexCoord4fv(GL_TEXTURE2, finish);
 #endif
@@ -1040,7 +1040,7 @@ float RearProfileX(float height)
     return p[32][1];
 }
 
-void Render(float r, float g, float b, float rearAngle, float frontAngle)
+void Render(float r, float g, float b, float rearAngle, float frontAngle, bool materialActive)
 {
     r = std::max(0.f, std::min(1.f, r));
     g = std::max(0.f, std::min(1.f, g));
@@ -1111,9 +1111,12 @@ void Render(float r, float g, float b, float rearAngle, float frontAngle)
 #endif
     if (authored.loaded)
     {
-        static rFileTexture mask(rTextureGroups::TEX_OBJ, "textures/lightcycle_suit_mask.png");
-        mask.Select(true);
-        glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+        if (materialActive)
+        {
+            static rFileTexture mask(rTextureGroups::TEX_OBJ, "textures/lightcycle_suit_mask.png");
+            mask.Select(true);
+            glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+        }
         Detail::DrawAuthored(authored.groups[0], r, g, b);
         for (int wheel = 0; wheel < 2; ++wheel)
         {

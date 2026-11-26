@@ -276,13 +276,15 @@ public:
     class Scope
     {
     public:
-        Scope(bool enabled, float seconds, float head, float emitterX, float emitterY, float forwardX, float forwardY, float bikeScale, float rearOffset = .80f, float rearRadius = .73f, float bank = 0)
+        Scope() = default;
+
+        void Bind(float seconds, float head, float emitterX, float emitterY, float forwardX, float forwardY, float bikeScale, float rearOffset = .80f, float rearRadius = .73f, float bank = 0)
         {
 #ifdef HAVE_GLEW
             // The caller enters before creating/calling any wall display list.
             // A surrounding renderer-owned list also falls back rather than
             // baking a program switch or stale animation uniforms into itself.
-            if (!enabled || rDisplayList::IsRecording() || !GLEW_VERSION_2_0)
+            if (bound_ || rDisplayList::IsRecording() || !GLEW_VERSION_2_0)
                 return;
             RenderEnd();
             glGetIntegerv(GL_CURRENT_PROGRAM, &previousProgram_);
@@ -317,7 +319,6 @@ public:
             glUniform2f(Uniforms().viewport, 540.f * viewport[2] / std::max(1, viewport[3]), 540.f);
             ActiveState() = true;
 #else
-            (void)enabled;
             (void)seconds;
             (void)head;
             (void)emitterX;

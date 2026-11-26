@@ -478,7 +478,9 @@ public:
     nTimeAbsolute GetTimeCreated() const { return timeCreated_; }
 
     virtual void Color( REAL&r, REAL&g, REAL&b ) const;
+    virtual tShortColor IndividualColor() const { return color; } //!< Local rider colour, never used for sync.
     virtual void TrailColor( REAL&r, REAL&g, REAL&b ) const;
+    void AppendCycleLabel(tColoredString& label, tColor const& tint) const;
 
     //Remote Admin add-ins...
     bool IsLoggedIn() const { return GetAccessLevel() < tAccessLevel_Moderator; }

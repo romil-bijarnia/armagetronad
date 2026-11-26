@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        configuration: [client_debug, server_debug]
+        configuration: [client_debug, server_debug, client_no_glew]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -34,9 +34,13 @@ jobs:
             libgl1-mesa-dev libglu1-mesa-dev libpng-dev libsdl2-dev \
             libsdl2-mixer-dev libsdl2-image-dev libboost-dev libboost-thread-dev \
             libftgl-dev libglew-dev libprotobuf-dev protobuf-compiler \
-            libxml2-dev libcurl4-openssl-dev
+            libxml2-dev libcurl4-openssl-dev xvfb xauth libgl1-mesa-dri
       - name: Build and run production tests
         env:
           JOBS: '4'
           VERBOSE: '1'
         run: batch/test_builds.sh "${{ matrix.configuration }}"
+      - name: Check split-screen bloom on software OpenGL
+        if: matrix.configuration == 'client_debug'
+        working-directory: build/test_vs_client_debug
+        run: xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ARMAGETRON_TEST_GL=1 ./src/unit_tests --test-case="Bloom cannot*"
