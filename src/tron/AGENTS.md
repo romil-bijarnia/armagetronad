@@ -111,4 +111,6 @@ The `gGame` class inherits from `nNetObject` for network synchronization. Game s
 
 `gCycleVisuals.cpp` owns Classic/moviepack loading and texture ownership transfer. A live cycle refreshes these resources when its requested presentation changes; keep requested preference separate from the actual fallback format. Model, stadium and optical-effect implementations are in `.cpp` files behind their small public headers. Simulation steering and collision geometry remain separate.
 
+`gImpactAnimation.h` samples body and rim debris by age. Translation and rotation stop after the rebound while fading continues, so replay seeks and reflected views use the same pose.
+
 Keep wire colours and bot selection independent of the host’s display settings. Legacy materials and mesh lookups belong only to Legacy drawing; suit-mask sampling requires an active material shader. Preserve the recorded configuration load order, and only restore settings explicitly supplied by the user over the chosen preset.

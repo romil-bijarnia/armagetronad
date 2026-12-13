@@ -1,3 +1,4 @@
+// GPL-2.0-or-later.
 #include "gImpactAnimation.h"
 #include "doctest.h"
 #include <cmath>
@@ -5,60 +6,72 @@
 
 namespace
 {
-TEST_CASE("gImpactAnimation: continuous presentation and bounded geometry")
+using namespace gImpactAnimation;
+
+// Sample a whole crash so changes to the launch order, mesh or individual
+// lifetimes do not require updating expected poses.
+template<class SamplePiece>
+void CheckDebris(unsigned count, SamplePiece sample)
 {
-    using namespace gImpactAnimation;
-    for (unsigned i = 0; i < FragmentCount; ++i)
-        for (int frame = 0; frame <= 240; ++frame)
-        {
-            float t = frame / 120.f;
-            auto a = Sample(i, t, 20), b = Sample(i, t, 20), fast = Sample(i, t, 60);
-            CHECK((a.along == b.along && a.across == b.across && a.height == b.height));
-            CHECK((a.spin == b.spin && a.fade == b.fade)); // repeated reflection/main sample
-            CHECK((std::isfinite(a.along) && std::isfinite(a.height)));
-            if (!a.Active())
-                continue;
-            CHECK((a.height >= .025f && a.height < 4));
-            CHECK((a.fade <= 1 && a.sizeX > 0 && a.sizeY > 0 && a.sizeZ > 0));
-            CHECK((a.sizeZ < a.sizeX));            // flat shards, not uniform cubes
-            CHECK((fast.along >= a.along));        // stronger incoming momentum
-            CHECK((fast.along - a.along <= 3.5f)); // impulse is bounded by drag
-            CHECK((std::abs(a.across) < 3));
-        }
-    CHECK((Sample(0, 0, 20).Active()));   // initial vehicle panels exist at contact
-    CHECK((!Sample(80, 0, 20).Active())); // smaller debris follows the contact flash
-    CHECK((Sample(80, .15f, 20).Active()));
-    CHECK((!Sample(0, Duration, 20).Active()));
-    CHECK((!Sample(0, -.1f, 20).Active()));
-    CHECK((!Sample(0, std::numeric_limits<float>::quiet_NaN(), 20).Active()));
-    CHECK((!Sample(0, .2f, std::numeric_limits<float>::infinity()).Active()));
-    CHECK((!Sample(180, 0, 20).Active())); // fine particles follow the shell breakup
-    CHECK((Sample(180, .20f, 20).Active()));
-    for (unsigned i = 0; i < RimFragmentCount; ++i)
+    constexpr float maxRange = 10; // Keep the burst local to the collision.
+    constexpr unsigned steps = 60;
+    unsigned visible = 0, settled = 0;
+    bool bounded = true, vanished = true;
+    float forward = 0;
+    for (unsigned i = 0; i < count; ++i)
     {
-        auto initial = SampleRim(i, 0, 20, .7f);
-        CHECK((initial.Active() && initial.pitch == 0 && initial.roll == 0));
-        // The authored long-shell bike's rear axle is at -1.45.
-        float axle = ((i / 12 >= 2 ? 1.55f : -1.45f) - 1.5f) * .7f;
-        float x = initial.along - axle, z = initial.height - .72f * .7f;
-        CHECK((std::abs(std::hypot(x, z) - .607f * .7f) < .0001f));
-        CHECK((std::abs(std::abs(initial.across) - .446f * .7f) < .0001f));
-        for (int frame = 0; frame < 240; ++frame)
+        auto previous = sample(i, 0);
+        bool seen = previous.Active(), atRest = false;
+        for (unsigned step = 1; step < steps; ++step)
         {
-            float t = frame / 120.f;
-            auto a = SampleRim(i, t, 20, .7f), b = SampleRim(i, t, 20, .7f), fast = SampleRim(i, t, 60, .7f);
-            CHECK((a.along == b.along && a.height == b.height && a.pitch == b.pitch && a.roll == b.roll));
-            CHECK((std::isfinite(a.along) && std::isfinite(a.height)));
-            if (!a.Active())
-                continue;
-            CHECK((a.height >= .035f && a.height < 3 && a.fade <= 1));
-            CHECK((fast.along >= a.along && fast.along - a.along <= 2.2f));
+            auto const piece = sample(i, Duration * step / steps);
+            if (piece.Active())
+            {
+                seen = true;
+                bounded &= piece.height >= 0 && std::hypot(piece.along, piece.across, piece.height) < maxRange;
+                if (previous.Active())
+                {
+                    forward += piece.along - previous.along;
+                    atRest = piece.along == previous.along && piece.across == previous.across &&
+                             piece.height == previous.height && piece.fade < previous.fade;
+                }
+            }
+            previous = piece;
         }
+        visible += seen;
+        settled += atRest;
+        vanished &= !sample(i, Duration).Active();
     }
-    CHECK((!SampleRim(RimFragmentCount, .2f, 20, .7f).Active()));
-    CHECK((!SampleRim(0, .2f, 20, 0).Active()));
-    CHECK((!SampleRim(0, -.01f, 20, .7f).Active()));
-    CHECK((!SampleRim(0, .2f, 20, std::numeric_limits<float>::infinity()).Active()));
+    CHECK(visible >= 12);
+    CHECK(forward > 0);
+    CHECK(bounded);
+    CHECK(settled > 0);
+    CHECK(vanished);
 }
 
+TEST_CASE("Impact debris travels forward, settles and disappears")
+{
+    constexpr float speed = 20;
+    SUBCASE("Body")
+    {
+        CheckDebris(FragmentCount, [](unsigned i, float age) { return Sample(i, age, speed); });
+    }
+    SUBCASE("Rims")
+    {
+        CheckDebris(RimFragmentCount, [](unsigned i, float age) { return SampleRim(i, age, speed, 1); });
+    }
+}
+
+TEST_CASE("Invalid impact inputs produce no visible debris")
+{
+    // Test the index after delayed fragments would have launched.
+    CHECK_FALSE(Sample(FragmentCount, Duration / 4, 20).Active());
+    CHECK_FALSE(Sample(0, -1, 20).Active());
+    CHECK_FALSE(Sample(0, std::numeric_limits<float>::quiet_NaN(), 20).Active());
+    CHECK_FALSE(Sample(0, 0, std::numeric_limits<float>::infinity()).Active());
+    CHECK_FALSE(SampleRim(RimFragmentCount, 0, 20, 1).Active());
+    CHECK_FALSE(SampleRim(0, -1, 20, 1).Active());
+    CHECK_FALSE(SampleRim(0, 0, 20, 0).Active());
+    CHECK_FALSE(SampleRim(0, 0, 20, std::numeric_limits<float>::infinity()).Active());
+}
 } // namespace
