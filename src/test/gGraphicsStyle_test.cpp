@@ -1,6 +1,7 @@
 #include "doctest.h"
 #include "ConfItemTempValue.h"
 #include "MockConsole.h"
+#include "ePlayer.h"
 #include "gGraphicsStyle.h"
 #include "gStuff.h"
 #include "tConfiguration.h"
@@ -100,6 +101,21 @@ struct StyleFixture
     }
 };
 } // namespace
+
+TEST_CASE("Changing graphics keeps each player's Custom camera motion")
+{
+    StyleFixture fixture;
+    ConfItemTempValueBase first("SMOOTH_CUSTOM_CAMERA_1");
+    ConfItemTempValueBase second("SMOOTH_CUSTOM_CAMERA_2");
+    first.SetCurrentStringValue("1");
+    second.SetCurrentStringValue("0");
+    for (int style : {0, 1, 0})
+    {
+        sg_SelectGraphicsStyle(style);
+        CHECK(ePlayer::PlayerConfig(0)->smoothCustomCamera);
+        CHECK_FALSE(ePlayer::PlayerConfig(1)->smoothCustomCamera);
+    }
+}
 
 TEST_CASE("Graphics reconciliation and repeated selection preserve customized appearance")
 {

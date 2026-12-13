@@ -1,4 +1,4 @@
-// Frame-rate independent presentation for the local Blacklight chase camera.
+// Frame-rate independent turn tracking for the local Custom camera.
 // Licensed under the project's GNU GPL version 2 or later.
 #ifndef ARMAGETRON_CAMERA_MOTION_H
 #define ARMAGETRON_CAMERA_MOTION_H

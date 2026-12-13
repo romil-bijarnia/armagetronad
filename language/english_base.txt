@@ -2231,6 +2231,9 @@ player_camera_initial_mer_help	Meriton's new camera mode, optimized for close co
 player_camera_fov_text		Initial FOV:
 player_camera_fov_help		Choose your favourite FOV (Field of vision).
 
+player_camera_motion_text       Smooth Custom turns
+player_camera_motion_help       Follow turns smoothly at different frame rates in your Custom camera. Server cameras are unaffected.
+
 player_camera_incam_text	Allow Incam:
 player_camera_incam_help	When pressing the camera switch button, this enables switching into the internal camera perspective.
 

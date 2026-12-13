@@ -2104,7 +2104,8 @@ void eCamera::Timestep(REAL ts){
 
             eCoord cycleDir = CenterCamDir();
 #ifndef DEDICATED
-            if (se_LegacyGraphics() && effectiveMode == CAMERA_CUSTOM && newmode == CAMERA_CUSTOM)
+            if (localPlayer && localPlayer->smoothCustomCamera &&
+                effectiveMode == CAMERA_CUSTOM && newmode == CAMERA_CUSTOM)
             {
                 eCoord previousDirection = Center() ? Center()->LastDirection() : dir;
                 if (Center())

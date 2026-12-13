@@ -1340,6 +1340,9 @@ void sg_PlayerMenu(int Player){
      "$player_camera_fov_help",
      p->startFOV,30,160,5);
 
+    uMenuItemToggle smoothCustomCamera(&camera_menu, "$player_camera_motion_text",
+                                      "$player_camera_motion_help", p->smoothCustomCamera);
+
     uMenuItemSelection<eCamMode> cam_s
     (&camera_menu,
      "$player_camera_initial_text",

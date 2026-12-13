@@ -113,6 +113,7 @@ public:
     eCamMode startCamera;
     bool     allowCam[CAMERA_COUNT];
     int      startFOV;
+    bool     smoothCustomCamera = false; //!< use frame-rate independent turning in the Custom view
     bool     smartCustomGlance; //!< flag making the smart camera use the custom settings for glancing
 
     tCHECKED_PTR(eCamera)           cam;
