@@ -1,4 +1,4 @@
-// Frame-rate independent turn tracking for the local Custom camera.
+// Frame-rate independent presentation for the local custom camera.
 // Licensed under the project's GNU GPL version 2 or later.
 #ifndef ARMAGETRON_CAMERA_MOTION_H
 #define ARMAGETRON_CAMERA_MOTION_H
@@ -9,6 +9,34 @@
 namespace eCameraMotion
 {
 constexpr double Pi = 3.14159265358979323846;
+
+enum Motion
+{
+    Standard,
+    Smooth,
+    Chase
+};
+
+inline Motion Resolve(int player, int preset)
+{
+    int const choice = player >= Standard && player <= Chase ? player : preset;
+    return choice == Chase ? Chase : choice == Smooth ? Smooth
+                                                      : Standard;
+}
+
+// Ease the pullback at racing speeds. The rider should stay in view even
+// on fast servers, and the camera should never reverse when braking.
+struct ChaseView
+{
+    double back, rise, pitch, turnRate;
+};
+
+inline ChaseView ChaseAt(double speed)
+{
+    double const forward = std::max(0., speed);
+    double const pullback = 12. * (forward / (forward + 40.));
+    return {5. + pullback, 2.7 + pullback * .47, -.37, 9.};
+}
 
 inline double Wrap(double angle)
 {

@@ -354,7 +354,6 @@ void eSoundMixer::Init() {
     m_SoundEffects[CYCLE_GRIND_WALL].LoadWavFile(vpath.GetReadPath("sound/grind.ogg") );
 
     Mix_Volume(-1, 50);
-    Mix_VolumeMusic(100);
 
     m_numChannels = Mix_AllocateChannels(40);
     m_Channels.resize( m_numChannels );
@@ -513,6 +512,11 @@ void eSoundMixer::Update() {
         }
         m_Channels[i].Update();
     }
+
+    // Track playback sets its own volume. Skip automatic music starts
+    // when muted, after the effect channels have been serviced.
+    if (!m_PlayMusic || musicVolume <= 0)
+        return;
 
     // We only act on music if the mode has changed, indicated by m_isDirty
     if (m_isDirty) {

@@ -1,7 +1,6 @@
 #include "doctest.h"
 #include "ConfItemTempValue.h"
 #include "MockConsole.h"
-#include "ePlayer.h"
 #include "gGraphicsStyle.h"
 #include "gStuff.h"
 #include "tConfiguration.h"
@@ -28,8 +27,8 @@ struct StyleFixture
 {
     MockConsole quiet;
     tCurrentAccessLevel owner{tAccessLevel_Owner, true};
-    int mirror = 0;
-    REAL intensity = .5f;
+    int mirror = 0, camera = 0;
+    REAL intensity = .5f, softness = 0;
     tString cockpit{"Anonymous/standard-0.0.1.aacockpit.xml"};
     std::vector<std::unique_ptr<tConfItemBase>> frontendSettings;
     std::vector<std::unique_ptr<ConfItemTempValueBase>> saved;
@@ -38,8 +37,12 @@ struct StyleFixture
     {
         // The unit binary omits these frontend modules. Bind their configuration
         // dependencies using the same saved/unsaved setting types as production.
+        if (!Item("CAMERA_CUSTOM_MOTION"))
+            frontendSettings.emplace_back(new tSettingItem<int>("CAMERA_CUSTOM_MOTION", camera));
         if (!Item("FLOOR_MIRROR"))
             frontendSettings.emplace_back(new tConfItem<int>("FLOOR_MIRROR", mirror));
+        if (!Item("FLOOR_REFLECTION_SOFTNESS"))
+            frontendSettings.emplace_back(new tSettingItem<REAL>("FLOOR_REFLECTION_SOFTNESS", softness));
         if (!Item("BLOOM_INTENSITY"))
             frontendSettings.emplace_back(new tSettingItem<REAL>("BLOOM_INTENSITY", intensity));
         if (!Item("COCKPIT_FILE"))
@@ -48,7 +51,7 @@ struct StyleFixture
         {
             std::string name = entry.first.c_str();
             bool appearance = name.find("GRAPHICS_PREF_") == 0 || name == "GRAPHICS_STYLE" ||
-                              name == "BLACKLIGHT_VISUALS" || name == "MOVIEPACK" || name == "LIGHTCYCLE_SCALE" ||
+                              name == "CAMERA_CUSTOM_MOTION" || name == "BLACKLIGHT_VISUALS" || name == "MOVIEPACK" || name == "LIGHTCYCLE_SCALE" ||
                               name == "INDIVIDUAL_PLAYER_COLORS" || name == "COCKPIT_FILE" || name == "GRID_SIZE" ||
                               name.find("FLOOR_") == 0 || name.find("RIM_WALL_") == 0 || name.find("BLOOM") == 0 ||
                               name == "UPPER_SKY" || name == "LOWER_SKY" || name == "SKY_WOBBLE" ||
@@ -102,19 +105,14 @@ struct StyleFixture
 };
 } // namespace
 
-TEST_CASE("Changing graphics keeps each player's Custom camera motion")
+TEST_CASE("Legacy keeps the original smooth Custom camera and Classic uses Standard")
 {
     StyleFixture fixture;
-    ConfItemTempValueBase first("SMOOTH_CUSTOM_CAMERA_1");
-    ConfItemTempValueBase second("SMOOTH_CUSTOM_CAMERA_2");
-    first.SetCurrentStringValue("1");
-    second.SetCurrentStringValue("0");
-    for (int style : {0, 1, 0})
-    {
-        sg_SelectGraphicsStyle(style);
-        CHECK(ePlayer::PlayerConfig(0)->smoothCustomCamera);
-        CHECK_FALSE(ePlayer::PlayerConfig(1)->smoothCustomCamera);
-    }
+    sg_SelectGraphicsStyle(0);
+    sg_SelectGraphicsStyle(1);
+    CHECK(fixture.Value("CAMERA_CUSTOM_MOTION") == "1");
+    sg_SelectGraphicsStyle(0);
+    CHECK(fixture.Value("CAMERA_CUSTOM_MOTION") == "0");
 }
 
 TEST_CASE("Graphics reconciliation and repeated selection preserve customized appearance")

@@ -3,6 +3,29 @@
 #include <cmath>
 #include <limits>
 
+TEST_CASE("Split-screen riders can keep their own custom camera across preset changes")
+{
+    using namespace eCameraMotion;
+    CHECK(Resolve(-1, Chase) == Chase);
+    CHECK(Resolve(-1, Standard) == Standard);
+    CHECK(Resolve(Standard, Chase) == Standard);
+    CHECK(Resolve(Smooth, Standard) == Smooth);
+    CHECK(Resolve(Chase, Standard) == Chase);
+    CHECK(Resolve(7, 7) == Standard);
+}
+
+TEST_CASE("Chase pulls back progressively and keeps the rider in view on fast servers")
+{
+    using namespace eCameraMotion;
+    auto const start = ChaseAt(0), cruise = ChaseAt(20), sprint = ChaseAt(2000);
+    CHECK(ChaseAt(-2).back == start.back);
+    CHECK(start.back < cruise.back);
+    CHECK(cruise.back < sprint.back);
+    CHECK(sprint.back < 2 * cruise.back);
+    CHECK(cruise.rise < sprint.rise);
+    CHECK(sprint.rise / sprint.back > -sprint.pitch);
+}
+
 namespace
 {
 

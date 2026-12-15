@@ -700,6 +700,7 @@ camera_in_max_focus_distance_help     This, multiplied by the current speed, det
 #********************************************
 #********************************************
 
+cycle_engine_sound_help                 Play continuous engine sounds for newly spawned cycles on this client
 cycle_sound_mach_help                   Doppler effect strength; this is the mach number a cyle is moving at if it is driving at CYCLE_SOUND_SPEED
 bloom_help                              Let the bright parts of the scene glow (needs shaders)
 bloom_intensity_help                    Strength of the glow; 0 turns it off
@@ -2230,9 +2231,17 @@ player_camera_initial_mer_help	Meriton's new camera mode, optimized for close co
 
 player_camera_fov_text		Initial FOV:
 player_camera_fov_help		Choose your favourite FOV (Field of vision).
-
-player_camera_motion_text       Smooth Custom turns
-player_camera_motion_help       Follow turns smoothly at different frame rates in your Custom camera. Server cameras are unaffected.
+player_camera_motion_text    Custom camera motion
+player_camera_motion_help    Choose how your local Custom camera follows turns. Server cameras are unaffected.
+camera_motion_default_text   Preset
+camera_motion_default_help   Use the motion supplied by your graphics preset.
+camera_motion_standard_text  Standard
+camera_motion_standard_help  Use the original Custom view and turn tracking.
+camera_motion_smooth_text    Smooth
+camera_motion_smooth_help    Keep your Custom view with consistent turn tracking at any frame rate.
+camera_motion_chase_text     Chase
+camera_motion_chase_help     Ride closer to the grid and follow tight turns faster. The view widens as you accelerate.
+camera_custom_motion_help    Default Custom camera motion (0 standard, 1 smooth, 2 chase).
 
 player_camera_incam_text	Allow Incam:
 player_camera_incam_help	When pressing the camera switch button, this enables switching into the internal camera perspective.
@@ -2250,10 +2259,10 @@ player_camera_custom_text	Allow Custom:
 player_camera_custom_help	When pressing the camera switch button, this enables switching into the custom perspective. (Configurable in settings.cfg).
 
 player_camera_server_custom_text	Allow Server Custom:
-player_camera_server_custom_help	When pressing the camera switch button, this enables switching into the server defined custom custom perspective. (Configurable in settings_custom.cfg on the server).
+player_camera_server_custom_help	Include the Custom view configured by the server when switching cameras.
 
-player_camera_server_custom_text	Allow Mercam:
-player_camera_server_custom_help	When pressing the camera switch button, this enables switching into Meriton's camera mode.
+player_camera_mercam_text	Allow Mercam:
+player_camera_mercam_help	When pressing the camera switch button, this enables switching into Meriton's camera mode.
 
 
 player_camera_center_int_text	Center Int. Camera:
@@ -2367,7 +2376,7 @@ screen_mode_menu_help		Screen resolution and stuff.
 
 preferences_menu		Preferences
 graphics_style_text                     Graphics Style
-graphics_style_help                     Switch the bike, arena and light ribbons. The choice is saved; resolution and frame rate stay unchanged.
+graphics_style_help                     Switch the bike, arena, trails, cockpit and default camera motion. Your display resolution and frame rate settings stay unchanged.
 graphics_style_classic_text             Classic
 graphics_style_classic_help             Original Armagetron bikes, grid and trails.
 graphics_style_legacy_text              TRON Legacy

@@ -2245,8 +2245,8 @@ player_camera_custom_help     Cando se preme a tecla de troco de cámara, permit
 player_camera_server_custom_text Permitir cam.servidor:
 player_camera_server_custom_help Cando se preme a tecla de troco de cámara, permite trocar á cámara personalizada polo administrador do servidor (configurable no servidor mediante o ficheiro "settings.cfg")
 
-player_camera_server_custom_text	Permitir Mercam:
-player_camera_server_custom_help	Ao premer o botón de troco de cámara, isto permite trocar ao modo de cámara de Meriton.
+player_camera_mercam_text	Permitir Mercam:
+player_camera_mercam_help	Ao premer o botón de troco de cámara, isto permite trocar ao modo de cámara de Meriton.
 
 
 player_camera_center_int_text Centrar cam.interna:

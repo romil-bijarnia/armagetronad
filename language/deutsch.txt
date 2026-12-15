@@ -2206,8 +2206,8 @@ player_camera_smartcam_help   Erlaubt, die Smartcam auszuwählen. (Eine externe K
 player_camera_custom_text     Erlaube Einstellbar:
 player_camera_custom_help     Erlaubt, die einstellbare Kamera auszuwählen. (Position ist konfigurierbar in settings.cfg)
 
-player_camera_server_custom_text Erlaube Mercam:
-player_camera_server_custom_help Erlaubt die Kamera von Meriton auszuwählen, wenn die Taste zum Kamerawechsel gedrückt wird
+player_camera_mercam_text Erlaube Mercam:
+player_camera_mercam_help Erlaubt die Kamera von Meriton auszuwählen, wenn die Taste zum Kamerawechsel gedrückt wird
 
 #ORIGINAL TEXT:               Allow Mercam:
 #TRANSLATION deutsch          Erlaube Mercam:

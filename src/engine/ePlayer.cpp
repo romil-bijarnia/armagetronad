@@ -1270,15 +1270,15 @@ ePlayer::ePlayer():cockpit(0){
                                         startFOV));
     confname.Clear();
 
-    confname << "SMOOTH_CUSTOM_CAMERA_" << id + 1;
-    StoreConfitem(tNEW(tConfItem<bool>)(confname, "$player_camera_motion_help", smoothCustomCamera));
-    confname.Clear();
-
     confname << "SMART_GLANCE_CUSTOM_"<< id+1;
     smartCustomGlance=true;
     StoreConfitem(tNEW(tConfItem<bool>) (confname,
                                          "$camera_smart_glance_custom_help",
                                          smartCustomGlance));
+    confname.Clear();
+
+    confname << "CUSTOM_CAMERA_MOTION_" << id + 1;
+    StoreConfitem(tNEW(tConfItem<int>)(confname, "$player_camera_motion_help", customCameraMotion));
     confname.Clear();
 
     int i;

@@ -1752,8 +1752,8 @@ player_camera_smartcam_help   Przyciskając przełącznik kamery, to pozwoli prz
 player_camera_custom_text     Dopuść Kamerę Własną:
 player_camera_custom_help     Przyciskając przełącznik kamery, to pozwoli przełączyć się do kamery własnej. (Ustawiane w pliku settings.cfg).
 
-player_camera_server_custom_text Dopóść Kamerę Meritona
-player_camera_server_custom_help Przyciskając przełącznik kamery, to pozwoli przełączyć się do kamery Meritona.
+player_camera_mercam_text Dopóść Kamerę Meritona
+player_camera_mercam_help Przyciskając przełącznik kamery, to pozwoli przełączyć się do kamery Meritona.
 
 player_camera_center_int_text Wyśrodkuj Kamerę:
 player_camera_center_int_help Wł: Za każdym razem, gdy skręcasz, kamera obróci widok, tak, aby podążać dokładnie za Tobą. Praktyczne do gry na klawiaturze.\nWył: samemu sterujesz położeniem kamery; jest ono niezależne od kierunku jazdy. Wybierz, jeżeli sterujesz kamerą za pomocą myszy, jak w Quake'u.

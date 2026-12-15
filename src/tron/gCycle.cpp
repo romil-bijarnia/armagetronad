@@ -2095,6 +2095,9 @@ static eLegacyWavData cycle_run("moviesounds/engine.wav","sound/cyclrun.wav");
 namespace
 {
 #ifndef DEDICATED
+static bool sg_cycleEngineSound = true;
+static tConfItem<bool> sg_cycleEngineSoundConf("CYCLE_ENGINE_SOUND", sg_cycleEngineSound);
+
 static bool sg_captureModelView = false;
 static tConfItem<bool> sg_captureModelViewConf("CAPTURE_MODEL_VIEW", sg_captureModelView);
 #endif
@@ -2193,7 +2196,8 @@ void gCycle::MyInitAfterCreation(){
 #ifndef DEDICATED
     new gCycleWallRenderer( this );
 
-    engine  = tNEW(eSoundPlayer)(cycle_run,true);
+    if (sg_cycleEngineSound)
+        engine = tNEW(eSoundPlayer)(cycle_run, true);
 #endif
 
     dropWallRequested_ = false;
@@ -2249,9 +2253,8 @@ void gCycle::MyInitAfterCreation(){
         tERR_ERROR("Neither Classic nor moviepack cycle resources could be loaded.");
     }
 
-    // Start the cycle engine sound
-    eSoundMixer& mixer = eSoundMixer::GetMixer();
-    mixer.PlayContinuous(CYCLE_MOTOR, this);
+    if (engine)
+        eSoundMixer::GetMixer().PlayContinuous(CYCLE_MOTOR, this);
 #endif // DEDICATED
 
     /*
@@ -2363,10 +2366,11 @@ gCycle::~gCycle(){
 #endif
     // clear the destination list
 
-    eSoundMixer& mixer = eSoundMixer::GetMixer();
-    mixer.RemoveContinuous(CYCLE_MOTOR, this);
-
-    tDESTROY(engine);
+    if (engine)
+    {
+        eSoundMixer::GetMixer().RemoveContinuous(CYCLE_MOTOR, this);
+        tDESTROY(engine);
+    }
 
     this->RemoveFromGame();
 

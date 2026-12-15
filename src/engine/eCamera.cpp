@@ -257,6 +257,8 @@ static tSettingItem<REAL> s_iPitch("CAMERA_CUSTOM_PITCH", s_customPitch);
 static tSettingItem<REAL> s_iZoom("CAMERA_CUSTOM_ZOOM", s_customZoom);
 static tSettingItem<REAL> s_iCustomTurnSpeed("CAMERA_CUSTOM_TURN_SPEED", s_customTurnSpeed);
 static tSettingItem<REAL> s_iCustomTurnSpeed180("CAMERA_CUSTOM_TURN_SPEED_180", s_customTurnSpeed180);
+static int s_customMotion = eCameraMotion::Standard;
+static tSettingItem<int> s_iCustomMotion("CAMERA_CUSTOM_MOTION", s_customMotion);
 
 static nSettingItem<REAL> s_iSBack("CAMERA_SERVER_CUSTOM_BACK", s_serverCustomBack);
 static nSettingItem<REAL> s_iSRise("CAMERA_SERVER_CUSTOM_RISE", s_serverCustomRise);
@@ -1901,6 +1903,7 @@ void eCamera::Timestep(REAL ts){
     ///////////////////////////////////////////////////////////////////////
 
     // determine camera custom parameters based on speed
+    auto const motion = eCameraMotion::Resolve(localPlayer ? localPlayer->customCameraMotion : -1, s_customMotion);
     REAL customBack = 0, customRise = 0, customPitch = 0, customTurnSpeed = s_customTurnSpeed, customTurnSpeed180 = s_customTurnSpeed180;
     {
         REAL speed = centerSpeedSmooth;
@@ -1915,6 +1918,14 @@ void eCamera::Timestep(REAL ts){
                 customTurnSpeed = s_serverCustomTurnSpeed;
                 customTurnSpeed180 = s_serverCustomTurnSpeed180;
             }
+        }
+        else if (newmode == CAMERA_CUSTOM && motion == eCameraMotion::Chase)
+        {
+            auto const view = eCameraMotion::ChaseAt(speed);
+            customBack = view.back;
+            customRise = view.rise;
+            customPitch = view.pitch;
+            customTurnSpeed = view.turnRate;
         }
         else
         {
@@ -2104,8 +2115,7 @@ void eCamera::Timestep(REAL ts){
 
             eCoord cycleDir = CenterCamDir();
 #ifndef DEDICATED
-            if (localPlayer && localPlayer->smoothCustomCamera &&
-                effectiveMode == CAMERA_CUSTOM && newmode == CAMERA_CUSTOM)
+            if (motion != eCameraMotion::Standard && effectiveMode == CAMERA_CUSTOM && newmode == CAMERA_CUSTOM)
             {
                 eCoord previousDirection = Center() ? Center()->LastDirection() : dir;
                 if (Center())
