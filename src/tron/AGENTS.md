@@ -113,4 +113,6 @@ The `gGame` class inherits from `nNetObject` for network synchronization. Game s
 
 `gImpactAnimation.h` samples body and rim debris by age. Translation and rotation stop after the rebound while fading continues, so replay seeks and reflected views use the same pose.
 
+The stadium draws solid surfaces for all rim sections before blending light across them. Each segment keeps indexed geometry on the GPU and bounds per group of 24 triangles. Reject a group only if its full bounds are outside the camera. Keep the original arrays for display lists, context recreation and older drivers. Release buffers on eviction and before a context change. A split fixture has just one halo owner. With mirrors off, only soft pools of light reach the floor. Leave sharp lamp images to the mirror pass. Sample the cloud layer by view direction to keep it continuous around corners. The two nose lamps converge on the track as their beams spread. Keep label height relative to the Legacy bike and the original camera framing.
+
 Keep wire colours and bot selection independent of the host’s display settings. Legacy materials and mesh lookups belong only to Legacy drawing; suit-mask sampling requires an active material shader. Preserve the recorded configuration load order, and only restore settings explicitly supplied by the user over the chosen preset.

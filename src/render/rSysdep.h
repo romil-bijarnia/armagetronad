@@ -58,6 +58,7 @@ public:
 #ifndef DEDICATED
     static void SwapGL();  //!< swaps back and front buffer
     static void ClearGL(); //!< clears the backbuffer
+    static unsigned PresentedFrames(); //!< advances only after an actual buffer swap
 
     static bool IsBenchmark(); //!< returns true if a benchmark is running
 

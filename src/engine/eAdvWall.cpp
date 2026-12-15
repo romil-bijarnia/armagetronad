@@ -164,20 +164,29 @@ void eWallRim::RenderAll( eCamera * camera )
     // The stadium retains its own geometry, but its light sweep and GL state
     // must be evaluated for each view. A surrounding display list would freeze
     // time and bake the first view's material state into every later frame.
-    auto drawRim = [&]()
+    auto drawRim = [&](bool separateLighting)
     {
         glEnable(GL_DEPTH_TEST);
         glDisable(GL_CULL_FACE);
         if (!se_MoviePack())
             (se_RimWrapY ? se_RimWallWrap : se_RimWallNoWrap).Select();
+        eCamera const* view = rDisplayList::IsRecording() ? nullptr : camera;
         for (int i = se_rimWalls.Len() - 1; i >= 0; --i)
-            se_rimWalls(i)->RenderReal(rDisplayList::IsRecording() ? 0 : camera);
+            se_rimWalls(i)->RenderReal(view, separateLighting ? eRimPass::Solid : eRimPass::Complete);
         RenderEnd();
+        // A fixture can illuminate both sides of a split. Finish the
+        // entire opaque backdrop before blending any of its light.
+        if (separateLighting)
+        {
+            for (int i = se_rimWalls.Len() - 1; i >= 0; --i)
+                se_rimWalls(i)->RenderReal(view, eRimPass::Lighting);
+            RenderEnd();
+        }
         glEnable(GL_CULL_FACE);
     };
     if (se_LegacyGraphics())
     {
-        drawRim();
+        drawRim(true);
         return;
     }
     // Classic rims keep the original display-list path.
@@ -187,7 +196,7 @@ void eWallRim::RenderAll( eCamera * camera )
     }
     rDisplayListFiller filler(se_rimDisplayList);
 
-    drawRim();
+    drawRim(false);
 #endif
 }
 

@@ -33,6 +33,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nNetObject.h"
 
 class tRectangle;
+enum class eRimPass { Complete, Solid, Lighting };
 
 class eWallRim:public eWall{
 protected:
@@ -48,7 +49,7 @@ public:
     //  virtual void Split(eWall *& w1,eWall *& w2,REAL a);
 
 #ifndef DEDICATED
-    virtual void RenderReal(const eCamera *cam)=0;
+    virtual void RenderReal(const eCamera *cam, eRimPass pass = eRimPass::Complete)=0;
 
     virtual void Render(const eCamera *cam){
         if (rim_id<0 && Edge() )

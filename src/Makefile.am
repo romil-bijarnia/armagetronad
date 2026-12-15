@@ -199,7 +199,7 @@ librender_a_SOURCES += render/rBloom.cpp render/rBloom.h
 libtron_a_SOURCES += tron/gAIPalette.h tron/gGraphicsStyle.cpp tron/gGraphicsStyle.h \
     tron/gCycleVisuals.cpp tron/gCycleVisuals.h \
     tron/gLightcycleModel.cpp tron/gArenaBackdrop.cpp tron/gLightcycleEffects.cpp tron/gArenaMaterial.h \
-    tron/gArenaBackdrop.h \
+    tron/gArenaBackdrop.h tron/gLegacyView.h \
     tron/gLightColour.h \
     tron/gLightcycleModel.h \
     tron/gLightcycleAsset.h \

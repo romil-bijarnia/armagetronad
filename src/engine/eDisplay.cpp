@@ -191,8 +191,8 @@ bool se_PrepareFloorReflection()
         "        float d = roundedPanel(world - center, size, min(8.0, min(size.x, size.y) * 0.25));\n"
         "        rail += inlay(d, i == 0 ? 0.11 : 0.040) * (i == 0 ? 1.0 : 0.38);\n"
         "    }\n"
-        // The glass between circuits stays black. Only the inlays emit;
-        // reflected objects retain their own colours in the separate pass.
+        // Keep the grid anchored to the arena, including off-centre maps.
+        // Integrate each line over the pixel before adding its wider glow.
         "    vec2 layout = world - center;\n"
         "    float spacing = max(gridWorld, 4.0);\n"
         "    vec2 major = abs(mod(layout + spacing * 0.5, spacing) - spacing * 0.5);\n"
@@ -203,7 +203,7 @@ bool se_PrepareFloorReflection()
         "    float junctions = inlay(major.x, 0.025) * (1.0 - smoothstep(0.40, 0.70, major.y));\n"
         "    junctions += inlay(major.y, 0.025) * (1.0 - smoothstep(0.40, 0.70, major.x));\n"
         "    float distanceFade = 1.0 - smoothstep(90.0, 280.0, distance);\n"
-        "    float grid = panels * 0.42 + subdivisions * 0.11 + junctions * 0.35;\n"
+        "    float grid = panels * 0.48 + subdivisions * 0.15 + junctions * 0.75;\n"
         "    vec2 panelIndex = floor((layout + spacing * 0.5) / spacing);\n"
         "    float panelShade = fract(sin(dot(panelIndex, vec2(127.1, 311.7))) * 43758.5453);\n"
         // Broad panel variation is stable in world space. Fade it before a tile
@@ -212,11 +212,11 @@ bool se_PrepareFloorReflection()
         "    panelShade = mix(0.5, panelShade, panelResolved);\n"
         "    float roughness = 0.72 + panelShade * 0.28;\n"
         "    float roomLight = 1.0 - smoothstep(0.0, 1.4, length(layout / halfArena));\n"
-        "    surface = surface * 0.04 + vec3(0.001, 0.002, 0.003) * (0.70 + panelShade * 0.30);\n"
-        "    surface += vec3(0.0004, 0.0007, 0.001) * roomLight;\n"
+        "    surface = surface * 0.23 + vec3(0.032, 0.055, 0.084) * (0.72 + panelShade * 0.28);\n"
+        "    surface += vec3(0.009, 0.016, 0.024) * roomLight;\n"
         "    surface *= 1.0 - subdivisions * 0.24;\n"
         "    float bevel = gridLines(abs(minor - vec2(0.075)), footprint, 0.035);\n"
-        "    surface += vec3(0.001, 0.002, 0.003) * bevel;\n"
+        "    surface += vec3(0.012, 0.025, 0.034) * bevel;\n"
         "    vec2 circuitLayout = layout;\n"
         "    circuitLayout.x += mod(floor((layout.y + 36.0) / 72.0), 2.0) * 40.0;\n"
         "    vec2 cell = mod(circuitLayout + vec2(40.0, 36.0), vec2(80.0, 72.0)) - vec2(40.0, 36.0);\n"
@@ -224,9 +224,11 @@ bool se_PrepareFloorReflection()
         "    float inner = roundedPanel(cell, vec2(22.0, 17.0), 5.0);\n"
         "    float routes = inlay(circuit, 0.11) + 0.30 * inlay(circuit + 0.75, 0.035);\n"
         "    routes += 0.38 * inlay(inner, 0.045);\n"
-        "    vec3 emission = vec3(0.22, 0.65, 0.76) * (rail * 0.82 + grid * 0.46 + routes * 0.85) * distanceFade;\n"
+        "    float spill = exp(-abs(circuit) * 1.6) * 0.13 + gridLines(major, footprint, 0.24) * 0.04;\n"
+        "    vec3 emission = vec3(0.20, 0.66, 0.91) * (rail + grid * 0.75 + routes * 0.84) * distanceFade;\n"
+        "    emission += vec3(0.06, 0.42, 0.86) * spill * distanceFade * panelResolved;\n"
         "    float air = 1.0 - exp(-distance * 0.003);\n"
-        "    surface = mix(surface, vec3(0.0005, 0.001, 0.0015), air * 0.55);\n"
+        "    surface = mix(surface, vec3(0.074, 0.134, 0.195), air * 0.62);\n"
         "    reflected *= 1.0 - min(reflectionSoftness, 1.0) * roughness * 0.32 * (1.0 - fresnel);\n"
         "    float opacity = max(1.0 - reflected, air * 0.12);\n"
         "    if (capturedReflection > 0.5) {\n"

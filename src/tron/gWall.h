@@ -60,7 +60,7 @@ public:
     virtual bool RunsParallelPassive( eWall * newWall );
 
 #ifndef DEDICATED
-    void RenderReal(const eCamera *cam);
+    void RenderReal(const eCamera *cam, eRimPass pass = eRimPass::Complete);
 protected:
     virtual void OnBlocksCamera( eCamera * cam, REAL height ) const; //!< called by the camera code when this wall is between the cycle and the camera
 #endif

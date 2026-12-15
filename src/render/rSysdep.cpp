@@ -631,6 +631,12 @@ swap
 // flag indicating that the next call to glClear needs execution.
 // sometimes, we preemptively call it after swaps.
 static bool sr_needClear = true;
+static unsigned sr_presentedFrames = 0;
+
+unsigned rSysDep::PresentedFrames()
+{
+    return sr_presentedFrames;
+}
 
 static REAL sr_swapDelayFactor = .5f;
 static tConfItem< REAL > sr_swapDelayFactorCI("SWAP_LATENCY_DELAY_FACTOR", sr_swapDelayFactor );
@@ -725,6 +731,7 @@ public:
 #else
             SDL_GL_SwapBuffers();
 #endif
+            ++sr_presentedFrames;
 
 #ifdef DEBUG_SWAP_X
             {

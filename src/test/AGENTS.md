@@ -127,6 +127,8 @@ The impact tests check how far debris travels and whether it settles and fades, 
 
 `eGameObject_test.cpp` checks that drawing opaque and translucent objects preserves the simulation order.
 
+The stadium buffer test verifies caller buffer bindings, repeated draws and image equality after rebuilding GPU resources. The Legacy view tests check single-sample coverage at a rotating silhouette, reversed winding in a mirror, and the final triangle across the G15C submission boundary for both client indices and buffer offsets.
+
 ## Notes from Humans
 ### MAIN GUARDRAIL: The AI Agents keep out of this section.
 

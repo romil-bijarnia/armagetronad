@@ -127,7 +127,8 @@ public:
         if (sg_blacklightVisuals && !sg_MoviePack())
         {
             static gArenaMaterial material(gArenaMaterial::Floor);
-            material.Select();
+            static gArenaMaterial inlaid(gArenaMaterial::InlaidFloor);
+            (sr_floorMirror ? material : inlaid).Select();
         }
         else if (sg_MoviePack())
             ArmageTron_mp_floor.Select();
@@ -152,6 +153,10 @@ public:
     virtual REAL GridSize(){
         if (sg_MoviePack())
             return sg_gridSizeMoviePack;
+#ifndef DEDICATED
+        else if (sg_blacklightVisuals && !sr_floorMirror && sr_floorDetail == rFLOOR_TEXTURE)
+            return sg_gridSize * gArenaMaterial::DeckRepeat;
+#endif
         else
             return sg_gridSize;
     }

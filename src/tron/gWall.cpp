@@ -251,7 +251,9 @@ static tSettingItem<REAL> sg_arenaWallShadowNearConf("ARENA_WALL_SHADOW_NEAR",sg
 static REAL sg_arenaWallShadowDist = 100.0;
 static tSettingItem<REAL> sg_arenaWallShadowDistConf("ARENA_WALL_SHADOW_DIST",sg_arenaWallShadowDist);
 
-void gWallRim::RenderReal(const eCamera *cam){
+void gWallRim::RenderReal(const eCamera *cam, eRimPass pass){
+    if (pass == eRimPass::Lighting && !Edge())
+        return;
     if ( Edge() ){
         const eCoord *p1=&EndPoint(0);
         const eCoord *p2=&EndPoint(1);
@@ -287,6 +289,24 @@ void gWallRim::RenderReal(const eCamera *cam){
         // This changes no wall collision and leaves shaped-map rims alone.
         if (backdrop && cam && eCoord::F(outward, cam->CameraPos() - *p1) > .01f)
             return;
+
+        auto drawBackdrop = [&]()
+        {
+            auto corner = [&](eCoord const& point)
+            {
+                return (std::fabs(point.x - bounds.GetLow().x) < .01f || std::fabs(point.x - bounds.GetHigh().x) < .01f) &&
+                       (std::fabs(point.y - bounds.GetLow().y) < .01f || std::fabs(point.y - bounds.GetHigh().y) < .01f);
+            };
+            gArenaBackdrop::RenderSegment(pass, p1->x, p1->y, p2->x, p2->y, outward.x, outward.y,
+                                           rim_wall_red, rim_wall_green, rim_wall_blue,
+                                           corner(*p1), corner(*p2), se_GameTime());
+        };
+        if (pass == eRimPass::Lighting)
+        {
+            if (backdrop)
+                drawBackdrop();
+            return;
+        }
 
         // determine height and transparency
         bool transparency = sg_bugTransparency || ( sg_bugTransparencyDemand && renderHeight_ < height );
@@ -501,13 +521,7 @@ void gWallRim::RenderReal(const eCamera *cam){
             if (backdrop)
             {
                 RenderEnd();
-                auto corner = [&](eCoord const& point)
-                {
-                    return (std::fabs(point.x - bounds.GetLow().x) < .01f || std::fabs(point.x - bounds.GetHigh().x) < .01f) &&
-                           (std::fabs(point.y - bounds.GetLow().y) < .01f || std::fabs(point.y - bounds.GetHigh().y) < .01f);
-                };
-                gArenaBackdrop::RenderSegment(P1.x, P1.y, P2.x, P2.y, outward.x, outward.y,
-                                              rim_wall_red, rim_wall_green, rim_wall_blue, corner(P1), corner(P2), se_GameTime());
+                drawBackdrop();
             }
         }
 

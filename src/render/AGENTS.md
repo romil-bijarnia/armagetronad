@@ -80,3 +80,5 @@ The renderer uses a state-stack pattern for managing OpenGL state changes (matri
 ## Optional effects
 
 `rBloom.cpp/h` processes each finished 3D viewport before the HUD. Capture, blur and vignette stay within that view; split-screen players must not sample each other’s scenes. Its shader and framebuffer resources are released on context changes, with a fixed-function fallback on unsupported hardware. SDL2 MSAA and texture anisotropy are configurable; defaults preserve Classic rendering. `--hidden-window` and `--videoout-interval` support native renderer captures without taking focus.
+
+Advance the frame counter only after a real swap. The Legacy stadium and bikes share a triangle budget on G15C until the next presentation.
