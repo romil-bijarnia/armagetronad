@@ -43,7 +43,7 @@ class gLightwallMaterial
         void Capture(GLint const* view)
         {
             pending = valid = false;
-            if (failed || !GLEW_VERSION_3_0 || view[2] <= 0 || view[3] <= 0)
+            if (failed || !GLEW_VERSION_3_0 || sr_fastRender || view[2] <= 0 || view[3] <= 0)
                 return;
             GLint draw = 0, read = 0, samples = 0;
             glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
@@ -218,6 +218,12 @@ float edgeCoverage(float v,float rate,float footprint) {
     float lo=max(0.0,v-footprint*0.5),hi=min(1.0,v+footprint*0.5);
     return (exp(-rate*lo)-exp(-rate*hi))/(rate*footprint);
 }
+// Measure along the fitted wall so a turn carries the flare with the tread.
+// An old wall crossing the same point must stay cool.
+float treadFlare(float v) {
+    float reach=1.0-smoothstep(0.0,1.15,headCoord-wallCoord.x);
+    return reach*smoothstep(0.93-0.28*reach,0.99-0.12*reach,v);
+}
 // Distance along the wall is continuous through a turn. Long folds carry
 // the broad light, and their slope also bends the scene behind the glass.
 // Filter before resolving the two narrow, stretched highlights: a distant
@@ -242,9 +248,18 @@ vec4 currents(float u, float v) {
     float wave = v - 0.48 - 0.14 * surge.x;
     float wash = max(0.0, 1.0 - 3.4 * wave * wave);
     float light = wash*wash * (0.18 + 0.50 * wide) + dot(line, vec2(1.85, 1.61));
-    light += detail * dot(line * line, vec2(0.57, 0.39));
-    vec2 slope = 0.38 * drift + 0.20 * fold + 0.94 * d / (1.0 + d*d) + 0.29 * detail * ripple;
+    // Grazing folds carry narrower, wandering highlights. Keep the same
+    // flow field for transmitted light and its image below the glass.
+    vec2 thread = sin(1.9 * drift + 0.7 * fold.yx + v * vec2(12.0, 15.0));
+    vec2 fine = (offset + 0.045 * thread) / max(vec2(0.012), 2.0 * fwidth(offset));
+    vec2 glints = strength / (1.0 + fine * fine);
+    light += detail * (dot(line * line, vec2(0.57, 0.39)) + dot(glints, vec2(0.72, 0.64)));
+    vec2 slope = 0.38 * drift + 0.20 * fold + 0.94 * d / (1.0 + d*d) + detail * (0.29 * ripple + 0.28 * thread);
     return vec4(wide, light, slope);
+}
+vec3 causticLight(float light,float footprint) {
+    float strength=smoothstep(0.83,2.23,light)*(1.0-smoothstep(0.012,0.026,footprint));
+    return vec3(0.24,0.27,0.30)*strength;
 }
 void main() {
     if (wallCoord.z < -4.5) {
@@ -276,6 +291,8 @@ void main() {
         vec2 light=currents(wallCoord.x,v).xy;
         vec3 glass=glassTint*(0.081+resolved*(0.028*light.x+0.068*light.y));
         glass+=glowTint*(0.08*upper+0.30*lower);
+        glass+=0.42*resolved*causticLight(light.y,footprint);
+        glass+=mix(glowTint,vec3(1.0),0.57)*(0.47*treadFlare(v));
         float weight=wallColour.a*(0.31+0.46*v)*smoothstep(0.0,0.33,v);
         gl_FragColor=vec4(glass*weight,0.22*weight);
         return;
@@ -334,23 +351,27 @@ void main() {
     vec4 light=currents(u,v);
     float body=mix(0.40,0.162,resolved)+flowing*(0.064*light.x+0.167*light.y);
     vec3 emission=glassTint*body;
-    emission+=glowTint*(0.31*upperGlow+0.51*lowerGlow);
-    float caustic=flowing*smoothstep(0.83,2.23,light.y)*(1.0-smoothstep(0.012,0.026,footprint));
-    emission+=vec3(0.16,0.18,0.20)*caustic;
+    emission+=glowTint*(0.34*upperGlow+0.68*lowerGlow);
+    emission+=flowing*causticLight(light.y,footprint);
     // Narrow, near-white filament inside a saturated rim. Keep the
     // far silhouette coloured as the two edges approach pixel size.
     float filament=min(1.0,upper+lower);
     float heat=max(upper,lower)*resolved*(0.66+0.22*light.x);
     float crown=max(0.0,min(hi,0.025)-max(lo,0.008));
-    float foot=max(0.0,min(hi,0.964)-max(lo,0.923));
+    float closeView=1.0-smoothstep(0.012,0.034,footprint);
+    float foot=max(0.0,min(hi,0.964+0.012*closeView)-max(lo,0.923-0.010*closeView));
     float crownHeat=mix(0.77,0.19,smoothstep(0.012,0.036,footprint));
-    float filamentLight=resolved*(crownHeat*crown+0.87*foot)/span;
+    float filamentLight=resolved*(crownHeat*crown+(0.87+0.07*closeView)*foot)/span;
     vec3 rail=lightCore(railTint(lower),heat);
     emission=mix(emission,rail,filament)+(vec3(1.0)-rail)*filamentLight;
+    // Broaden only the lower light near the emitter. Leave the face above
+    // it transparent, even where several fresh trails cross in one view.
+    float flare=treadFlare(v)*resolved;
+    emission=mix(emission,mix(glowTint,vec3(1.0),0.90),flare);
     emission=boundedLight(emission);
 
     float peak=max(emission.r,max(emission.g,emission.b));
-    float opacity=min(0.98,max(0.18+0.13*flowing*min(light.y,1.0),peak*0.41+0.70*filament));
+    float opacity=min(0.98,max(0.18+0.13*flowing*min(light.y,1.0),peak*0.41+0.70*max(filament,flare)));
     // Replace part of the direct transmission with bent light from the
     // same viewport. Keep nearby overlapping sheets visible, and never
     // distort the hot rails, the contact line or the depth buffer.
@@ -467,7 +488,7 @@ public:
             GLint viewport[4];
             glGetIntegerv(GL_VIEWPORT, viewport);
             glUniform1i(Uniforms().scene, 1);
-            if (transmit && (Scene().pending || Scene().valid))
+            if (transmit && (Scene().pending || Scene().valid) && !sr_fastRender)
             {
                 glActiveTexture(GL_TEXTURE1);
                 glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousScene_);

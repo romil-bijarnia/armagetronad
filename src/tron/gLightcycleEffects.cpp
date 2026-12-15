@@ -239,18 +239,6 @@ void GroundLight(float r, float g, float b, float assembly, bool braking, bool s
     pool(gLightcycleModel::FrontAxle, .44f, .36f, .87f, true);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE);
 
-    // The nose lamps cast a cold pool distinct from the wheel inlays.
-    // Keep the origin at the lenses and lead the turn as the bike banks.
-    float const reach = (11.5f + 7.5f * drive) * (braking ? .77f : 1.f);
-    float const lead = -std::max(-.42f, std::min(.42f, bank));
-    constexpr int rows = 12, columns = 20;
-    float profile[columns + 1];
-    for (int i = 0; i <= columns; ++i)
-    {
-        float v = i * (2.f / columns) - 1.f;
-        float falloff = 1.f - v * v;
-        profile[i] = falloff * falloff;
-    }
     float const sine = std::sin(bank), cosine = std::cos(bank);
     // A little scattered light just outside each ring helps the
     // silhouette stay legible in shadow. Keep the wheel centres dark.
@@ -305,34 +293,6 @@ void GroundLight(float r, float g, float b, float assembly, bool braking, bool s
         }
     }
 
-    // Two distinct patches at the nose converge into a single pool ahead
-    // of the bike. Bias the samples towards the light source so the two
-    // lobes separate at low resolution as well as in the full-size pass.
-    auto project = [&](int row, int i)
-    {
-        float t = row * (1.f / rows);
-        float u = t * (.32f + .68f * t);
-        float v = i * (2.f / columns) - 1.f;
-        float width = .86f + u * (3.65f + drive);
-        float edge = (std::fabs(v * width) - .28f) / (.18f + 1.45f * u);
-        float lens = std::max(0.f, 1.f - 2.25f * u) / (1.f + edge * edge);
-        float fade = (1.f - u) * (1.f - u) * std::min(1.f, t * rows);
-        float core = .68f * lens + .32f * profile[i] * (1.f - u);
-        glColor4f(.19f + .81f * core, .78f + .22f * core, 1.f,
-                  fade * profile[i] * (.39f + .65f * lens) * assembly);
-        glVertex3f(gLightcycleModel::FrontAxle + .46f + u * reach,
-                   v * width + lensOffset + lead * .38f * u * reach, .016f);
-    };
-    for (int row = 0; row < rows; row += stride)
-    {
-        glBegin(GL_QUAD_STRIP);
-        for (int i = 0; i <= columns; i += stride)
-        {
-            project(row, i);
-            project(row + stride, i);
-        }
-        glEnd();
-    }
 #ifdef HAVE_GLEW
     if (GLEW_VERSION_2_0)
         glUseProgram(oldProgram);

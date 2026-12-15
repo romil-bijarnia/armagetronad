@@ -93,8 +93,9 @@ public:
         if (pass != eRimPass::Lighting)
         {
 #ifdef HAVE_GLEW
-            bool const material = StructureMaterial::Use(x1, y1, tx, ty, ox, oy,
-                                                   14.f * std::max(1.f, std::ceil(length / (14.f * 128.f))));
+            bool const material = !sr_fastRender && StructureMaterial::Use(x1, y1, tx, ty, ox, oy,
+                                                   14.f * std::max(1.f, std::ceil(length / (14.f * 128.f))),
+                                                   view.FloorReflection());
 #endif
             draw(mesh.structure);
             draw(mesh.atmosphere);
@@ -103,6 +104,10 @@ public:
                 glUseProgram(0);
 #endif
             draw(mesh.lights);
+            // The high and low lamps face into the arena. Only their soft
+            // spill reaches the glass, not a second row of bright rectangles.
+            if (!view.FloorReflection())
+                draw(mesh.lamps);
             if (pass == eRimPass::Solid)
                 return;
         }
@@ -110,6 +115,10 @@ public:
         glBlendFunc(GL_SRC_ALPHA, GL_ONE);
         glDepthMask(GL_FALSE);
         draw(mesh.halos);
+        // The tight glow belongs to the lens. Reflect only the wider,
+        // indirect illumination so each bank does not form a spot on the track.
+        if (!view.FloorReflection())
+            draw(mesh.lensGlow);
         if (!sr_floorMirror && sr_floorDetail == rFLOOR_TEXTURE)
             draw(mesh.sheen);
         // A slow optical sweep along the lower fascia gives the stadium depth
@@ -176,14 +185,14 @@ private:
     using Key = std::array<float, 11>;
     struct Mesh
     {
-        Batch atmosphere, structure, lights, halos, sheen;
+        Batch atmosphere, structure, lights, lamps, halos, lensGlow, sheen;
         // Measure once on construction, including the mitred corners, light
         // lobes and virtual reflections below the track.
         Bounds bounds{Vertex{}};
         void Measure()
         {
             bounds = Bounds(atmosphere.vertices.front());
-            for (auto batch : {&atmosphere, &structure, &lights, &halos, &sheen})
+            for (auto batch : {&atmosphere, &structure, &lights, &lamps, &halos, &lensGlow, &sheen})
                 for (std::size_t i = 0; i < batch->vertices.size(); ++i)
                 {
                     Vertex const& v = batch->vertices[i];
@@ -198,7 +207,7 @@ private:
         std::size_t Count() const
         {
             return atmosphere.vertices.size() + structure.vertices.size() + lights.vertices.size()
-                 + halos.vertices.size() + sheen.vertices.size();
+                 + lamps.vertices.size() + halos.vertices.size() + lensGlow.vertices.size() + sheen.vertices.size();
         }
 #ifdef HAVE_GLEW
         GLuint buffer = 0;
@@ -219,7 +228,7 @@ private:
             std::vector<GLuint> indices;
             unique.reserve(Count() * 2 / 3);
             indices.reserve(Count());
-            for (auto batch : {&atmosphere, &structure, &lights, &halos, &sheen})
+            for (auto batch : {&atmosphere, &structure, &lights, &lamps, &halos, &lensGlow, &sheen})
             {
                 batch->indexOffset = indices.size() * sizeof(GLuint);
                 for (auto const& v : batch->vertices)
@@ -416,6 +425,18 @@ private:
         }
     }
 
+    static void Lamp(Mesh& mesh, Frame const& f, float center, float halfWidth,
+                     float depth, float height, float halfHeight, float gain)
+    {
+        float const left = std::max(0.f, center - halfWidth);
+        float const right = std::min(f.length, center + halfWidth);
+        if (left >= right)
+            return;
+        Colour const lens = Scale({.33f, .435f, .49f, 1}, gain);
+        Quad(mesh.lamps, f, {left, depth, height - halfHeight}, {right, depth, height - halfHeight},
+             {right, depth, height + halfHeight}, {left, depth, height + halfHeight}, lens, lens);
+    }
+
     static void Light(Mesh& mesh, Frame const& f, float s0, float s1,
                       float depth, float height, float thickness, Colour colour, float halo)
     {
@@ -474,11 +495,12 @@ private:
         Colour steel = {.074f + .009f * r, .171f + .010f * g, .205f + .014f * b, 1};
         Colour cyan = {.13f + .035f * r, .60f + .11f * g, .65f + .08f * b, 1};
         Colour dim = {.012f, .14f + .06f * g, .22f + .07f * b, 1};
-        Colour lamp = {.86f, .98f, 1.f, 1};
         std::size_t bays = static_cast<std::size_t>(std::min(130.f, std::ceil(length / 14.f) + 2));
-        mesh.atmosphere.vertices.reserve(12);
+        mesh.atmosphere.vertices.reserve(18);
         mesh.structure.vertices.reserve(1536 + 248 * bays);
-        mesh.lights.vertices.reserve(42 + 72 * bays);
+        mesh.lights.vertices.reserve(42 + 60 * bays);
+        mesh.lamps.vertices.reserve(18 * bays);
+        mesh.lensGlow.vertices.reserve(24 * bays);
         mesh.halos.vertices.reserve(162 + 252 * bays);
         mesh.sheen.vertices.reserve(48 + 126 * bays);
 
@@ -489,6 +511,51 @@ private:
              {.006f, .028f, .052f, 0}, horizon);
         Quad(mesh.atmosphere, f, {0, 39.f, 31.f}, {length, 39.f, 31.f}, {length, 39.f, 165.f}, {0, 39.f, 165.f},
              horizon, {.002f, .009f, .020f, 0});
+        // A low camera looking diagonally across the arena can see past
+        // the old top edge. Continue the sky without stretching the gradient.
+        Colour const sky = {.002f, .009f, .020f, 0};
+        Quad(mesh.atmosphere, f, {0, 39.f, 165.f}, {length, 39.f, 165.f},
+             {length, 39.f, 4096.f}, {0, 39.f, 4096.f}, sky, sky);
+
+        // At racing resolution the terrace steps and roof trusses project to
+        // fractions of a pixel. Keep the three raked tiers, their rails and
+        // floodlights, with baked face gradients instead of individual seats.
+        if (sr_fastRender)
+        {
+            auto face = [&](float d, float z, float endDepth, float endZ, Colour a, Colour b)
+            {
+                Quad(mesh.structure, f, {0, d, z}, {length, d, z}, {length, endDepth, endZ}, {0, endDepth, endZ}, a, b);
+            };
+            float const depth[] = {3.1f, 13.3f, 24.3f, 28.6f};
+            float const height[] = {3.95f, 9.65f, 17.05f, 26.9f};
+            face(depth[0], 0, depth[0], height[0], Scale(graphite, .25f), steel);
+            for (int tier = 0; tier < 4; ++tier)
+            {
+                float const d = depth[tier], z = height[tier];
+                if (tier < 3)
+                {
+                    face(d, z, depth[tier+1], height[tier+1] - 1.f, Scale(graphite, .2f), graphite);
+                    face(depth[tier+1], height[tier+1] - 1.f, depth[tier+1], height[tier+1], steel, graphite);
+                }
+                Light(mesh, f, 0, length, d - .06f, z, .34f, Scale(cyan, .62f), .22f);
+                Colour const clear = {cyan.r, cyan.g, cyan.b, 0}, reflection = {cyan.r, cyan.g, cyan.b, .13f};
+                Quad(mesh.sheen, f, {0, d, -z - 1}, {length, d, -z - 1}, {length, d, -z}, {0, d, -z}, clear, reflection);
+                Quad(mesh.sheen, f, {0, d, -z}, {length, d, -z}, {length, d, -z + 1}, {0, d, -z + 1}, reflection, clear);
+            }
+            face(28.6f, 26.9f, 37.f, 27.85f, graphite, steel);
+            float const spacing = 28.f * std::max(1.f, std::ceil(length / (28.f * 64.f)));
+            double const origin = double(x) * tx + double(y) * ty;
+            double const first = std::ceil((origin - 3.) / spacing) * spacing - origin;
+            for (double station = first; station < double(length) + 3.; station += spacing)
+            {
+                float const s = float(station);
+                Lamp(mesh, details, s, 3.f, 28.4f, 26.65f, .32f, 1.f);
+                Glare(mesh.halos, details, s, 28.3f, 26.65f, 12.f, 16.f, .17f);
+                Glare(mesh.sheen, details, s, 28.3f, -26.65f, 9.f, 18.f, .066f);
+                Lamp(mesh, details, s, 1.6f, 3.f, 3.6f, .15f, .78f);
+            }
+            return;
+        }
 
         std::vector<Point> bowl = {{0, 3.15f, 0}, {0, 3.15f, 3.45f}, {0, 5.f, 3.45f}};
         Terrace(bowl, 5.f, 3.45f, 1.35f, .94f, 6);
@@ -543,11 +610,11 @@ private:
                  Scale(steel, .62f), Scale(steel, .9f));
         }
         Box(mesh.structure, f, 0, length, 28.63f, 29.25f, 26.40f, 27.25f, Scale(steel, .90f));
-        Light(mesh, f, 0, length, 28.62f, 27.04f, .16f, {.51f, .82f, .87f, 1}, .16f);
+        Light(mesh, f, 0, length, 28.62f, 27.04f, .16f, {.28f, .46f, .50f, 1}, .065f);
 
-        // Only the full mirror pass should reproduce the lamp or rail.
+        // Keep the continuous roof trim below the brightness of the lamps.
         constexpr float crown = 33.5f;
-        Light(mesh, f, 0, length, 28.44f, crown, .21f, {.68f, .94f, 1.f, 1}, .18f);
+        Light(mesh, f, 0, length, 28.44f, crown, .16f, {.34f, .51f, .56f, 1}, .075f);
 
         // Station spacing is fixed on ordinary maps and grows only for extreme
         // custom segments, bounding mesh size even with kilometre-long rims.
@@ -595,36 +662,34 @@ private:
             {
                 Box(mesh.structure, details, s - 2.45f, s + 2.45f, 28.50f, 30.f, crown - 1.58f, crown + 1.58f, graphite);
                 for (float offset : {-1.54f, 0.f, 1.54f})
-                    Light(mesh, details, s + offset - .72f, s + offset + .72f,
-                          28.39f, crown, 1.46f, Scale(lamp, gain), 0);
+                    Lamp(mesh, details, s + offset, .68f, 28.39f, crown, 1.02f, gain);
                 if (ownsGlow)
                 {
-                    Glare(mesh.halos, details, s, 28.32f, crown, 22.f, 31.f, .29f * gain, true);
-                    Glare(mesh.halos, details, s, 28.32f, crown, 8.8f, 11.f, .82f * gain);
-                    Glare(mesh.halos, details, s, 28.32f, crown, 2.6f, 21.f, .20f * gain);
+                    Glare(mesh.halos, details, s, 28.32f, crown, 17.f, 21.f, .039f * gain, true);
+                    Glare(mesh.lensGlow, details, s, 28.32f, crown, 8.8f, 11.f, .17f * gain);
                     // Shallow banks of haze pick out alternate sections of
                     // the seating, just behind the lower fascia.
-                    Glare(mesh.halos, details, s, 4.5f, 10.6f, 12.f, 10.f, .084f * gain, true);
+                    Glare(mesh.halos, details, s, 4.5f, 10.6f, 12.f, 10.f, .035f * gain, true);
                     // With mirrors off, scatter the light over the deck
                     // without drawing a bright copy through a rider's trail.
-                    Glare(mesh.sheen, details, s, 28.32f, -crown, 15.f, 27.f, .16f * gain, true);
+                    Glare(mesh.sheen, details, s, 28.32f, -crown, 15.f, 27.f, .063f * gain, true);
                     // Let long, irregular pools of skylight cross the nearer
                     // panes. Their position stays tied to the lamp bank.
                     float const scatter = .5f + .5f * std::cos(float(bay) * 2.43f);
-                    Glare(mesh.sheen, details, s, 28.42f, -52.f, 8.f, 46.f, .13f * gain);
+                    Glare(mesh.sheen, details, s, 28.42f, -52.f, 8.f, 46.f, .053f * gain);
                     Glare(mesh.sheen, details, s, 28.42f, -94.f - 49.f * scatter,
-                          14.f + 28.f * scatter, 75.f + 46.f * scatter, .031f + .14f * scatter, true);
+                          14.f + 28.f * scatter, 75.f + 46.f * scatter, .014f + .056f * scatter, true);
                 }
             }
             else
             {
                 Box(mesh.structure, details, s - 2.1f, s + 2.1f, 3.02f, 3.25f, 4.9f, 5.6f, graphite);
-                Light(mesh, details, s - 1.75f, s + 1.75f, 2.995f, 5.25f, .18f, Scale(lamp, gain), .24f);
+                Lamp(mesh, details, s, 1.75f, 2.995f, 5.25f, .18f, .78f * gain);
                 if (ownsGlow)
                 {
-                    Glare(mesh.halos, details, s, 2.98f, 5.25f, 9.f, 13.f, .28f * gain);
-                    Glare(mesh.halos, details, s, 2.98f, 5.25f, 4.5f, 2.4f, .56f * gain);
-                    Glare(mesh.sheen, details, s, 2.98f, -5.25f, 6.f, 11.f, .24f * gain);
+                    Glare(mesh.halos, details, s, 2.98f, 5.25f, 8.f, 7.f, .032f * gain, true);
+                    Glare(mesh.lensGlow, details, s, 2.98f, 5.25f, 4.5f, 2.4f, .087f * gain);
+                    Glare(mesh.sheen, details, s, 2.98f, -5.25f, 6.f, 11.f, .085f * gain);
                 }
             }
             Light(mesh, details, s - .19f, s + .19f, 14.16f, 7.4f, .72f, Scale(cyan, .46f), .035f);
@@ -662,7 +727,7 @@ private:
     {
         struct Bindings
         {
-            GLint frame = -1, origin = -1, spacing = -1;
+            GLint frame = -1, origin = -1, spacing = -1, reflected = -1;
         };
         static GLuint& Program()
         {
@@ -715,6 +780,7 @@ private:
                 "#version 120\n"
                 "uniform vec4 arenaFrame;\n"
                 "uniform vec2 arenaOrigin;\n"
+                "uniform bool reflected;\n"
                 "varying vec3 viewPosition;\n"
                 "varying vec3 architecturalPosition;\n"
                 "varying vec3 alongView, outwardView, upView;\n"
@@ -730,6 +796,13 @@ private:
                 "    keyView=normalize((gl_ModelViewMatrix*vec4(0.36,-0.48,0.80,0.0)).xyz);\n"
                 "    fillView=normalize(-outwardView+upView*0.45);\n"
                 "    materialColour=gl_Color;\n"
+                // The four vertical sky strips leave the zenith open in a
+                // steep floor reflection. Join their top edges above the eye.
+                "    gl_Position=ftransform();\n"
+                "    if (reflected && gl_Color.a<0.5 && gl_Vertex.z==4096.0 && gl_ProjectionMatrix[2].w==-1.0) {\n"
+                "        position=vec4(upView*gl_Vertex.z,1.0);\n"
+                "        gl_Position=gl_ProjectionMatrix*position;\n"
+                "    }\n"
                 // The sky follows the direction of the view ray, independent
                 // of the camera's position and of which rim segment owns it.
                 "    if(gl_Color.a<0.5) architecturalPosition=vec3(\n"
@@ -737,7 +810,6 @@ private:
                 "        dot(position.xyz,normalize(gl_ModelViewMatrix[1].xyz)),\n"
                 "        dot(position.xyz,normalize(gl_ModelViewMatrix[2].xyz)));\n"
                 "    gl_ClipVertex=position;\n"
-                "    gl_Position=ftransform();\n"
                 "}\n";
             char const* fragment =
                 "#version 120\n"
@@ -771,6 +843,9 @@ private:
                 "               mix(seatHash(i+vec2(0,1)),seatHash(i+vec2(1)),t.x),t.y);\n"
                 "}\n"
                 "vec3 overcast(vec3 ray) {\n"
+                // Above this elevation haze is zero, including in the mirror.
+                "    vec3 highSky=vec3(0.02,0.04,0.055)*smoothstep(0.2,0.8,ray.z);\n"
+                "    if (ray.z>=0.62) return highSky;\n"
                 "    vec2 p=ray.xy*(1.75/max(0.08,0.16+ray.z));\n"
                 "    mat2 twist=mat2(1.74,1.13,-1.13,1.74);\n"
                 "    float bank=0.53*cloud(p);\n"
@@ -781,7 +856,7 @@ private:
                 "    float rim=smoothstep(0.55,0.60,edge)*(1.0-smoothstep(0.60,0.74,edge));\n"
                 "    vec3 sky=mix(vec3(0.012,0.036,0.055),vec3(0.08,0.18,0.20),bank*bank);\n"
                 "    sky+=vec3(0.08,0.13,0.15)*(0.56*rim+0.50*smoothstep(0.56,0.66,edge));\n"
-                "    return sky*haze+vec3(0.02,0.04,0.055)*smoothstep(0.2,0.8,ray.z);\n"
+                "    return sky*haze+highSky;\n"
                 "}\n"
                 "void main() {\n"
                 "    if (materialColour.a<0.5) {\n"
@@ -815,7 +890,7 @@ private:
                 "    float upperX=(floor(pair)*2.0+1.0)*fixtureSpacing;\n"
                 "    float lower=lamp(vec3(lowerX,2.995,5.25),n,5.0);\n"
                 "    float upper=lamp(vec3(upperX,28.39,33.5),n,8.0);\n"
-                "    body+=vec3(0.11,0.34,0.41)*(lower+upper)*mix(0.65,1.0,metal);\n"
+                "    body+=vec3(0.074,0.22,0.27)*(lower+upper)*mix(0.65,1.0,metal);\n"
                 "    vec2 local=architecturalPosition.yz;\n"
                 "    float rail=exp(-dot(local-vec2(3.09,3.95),local-vec2(3.09,3.95))*0.45);\n"
                 "    rail+=exp(-dot(local-vec2(13.30,9.65),local-vec2(13.30,9.65))*0.45);\n"
@@ -850,7 +925,7 @@ private:
                 "    float shaft=(architecturalPosition.x-upperX)/(2.8+7.2*reach);\n"
                 "    float wash=(1.0-reach)*exp(-shaft*shaft*1.45);\n"
                 "    wash*=1.0-smoothstep(26.89,28.0,architecturalPosition.z);\n"
-                "    body+=vec3(0.12,0.31,0.33)*wash*(1.0-0.53*vertical)*(0.45+2.0*grain);\n"
+                "    body+=vec3(0.085,0.21,0.23)*wash*(1.0-0.53*vertical)*(0.45+2.0*grain);\n"
                 "    float haze=smoothstep(36.0,215.0,length(viewPosition));\n"
                 "    body=mix(body,vec3(0.021,0.090,0.119),0.34*haze);\n"
                 "    gl_FragColor=vec4(min(body,vec3(0.65)),materialColour.a);\n"
@@ -877,6 +952,7 @@ private:
                     Uniforms().frame = glGetUniformLocation(Program(), "arenaFrame");
                     Uniforms().origin = glGetUniformLocation(Program(), "arenaOrigin");
                     Uniforms().spacing = glGetUniformLocation(Program(), "fixtureSpacing");
+                    Uniforms().reflected = glGetUniformLocation(Program(), "reflected");
                 }
             }
             if (vs)
@@ -892,7 +968,7 @@ private:
         }
 
     public:
-        static bool Use(float x, float y, float tx, float ty, float ox, float oy, float spacing)
+        static bool Use(float x, float y, float tx, float ty, float ox, float oy, float spacing, bool reflected)
         {
             if (!Prepare())
                 return false;
@@ -900,6 +976,7 @@ private:
             glUniform4f(Uniforms().frame, tx, ty, ox, oy);
             glUniform2f(Uniforms().origin, x, y);
             glUniform1f(Uniforms().spacing, spacing);
+            glUniform1i(Uniforms().reflected, reflected);
             return true;
         }
     };

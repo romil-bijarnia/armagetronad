@@ -629,16 +629,106 @@ TEST_CASE("Legacy view preserves both halves of a light spanning a rim split" *
     // survive on both sides even when the owner is drawn first.
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     rim(eRimPass::Complete, 0, 28);
-    int const left = Red(164, 173), right = Red(219, 173);
+    int const left = Red(174, 166), right = Red(209, 166);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     rim(eRimPass::Solid, 14, 28);
     rim(eRimPass::Solid, 0, 14);
-    CHECK(Red(164, 173) + 12 < left);
-    CHECK(Red(219, 173) + 12 < right);
+    CHECK(Red(174, 166) + 12 < left);
+    CHECK(Red(209, 166) + 12 < right);
     rim(eRimPass::Lighting, 14, 28);
     rim(eRimPass::Lighting, 0, 14);
-    CHECK(std::abs(Red(164, 173) - left) <= 2);
-    CHECK(std::abs(Red(219, 173) - right) <= 2);
+    CHECK(std::abs(Red(174, 166) - left) <= 2);
+    CHECK(std::abs(Red(209, 166) - right) <= 2);
+
+    // A low camera facing the far corner can see above the stadium.
+    // Keep sky coverage there in the main view and its floor image.
+    ProjMatrix();
+    glLoadIdentity();
+    glOrtho(0, 28, 120, 330, 0, 80);
+    ModelMatrix();
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    rim(eRimPass::Solid, 0, 28);
+    CHECK(Red(192, 16) > 0);
+    CHECK(Red(192, 224) > 0);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+TEST_CASE("Legacy floor reflects a continuous sky directly under a high camera" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    glViewport(0, 0, 256, 256);
+    ProjMatrix();
+    glLoadIdentity();
+    glFrustum(-.5, .5, -.5, .5, 1, 10000);
+    ModelMatrix();
+    glLoadIdentity();
+    glTranslatef(0, 0, -145);
+    glScalef(1, 1, -1);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    // The rim renderer joins both ends of every side at a square corner.
+    for (int side : {-1, 1})
+    {
+        float const edge = side * 150.f;
+        gArenaBackdrop::RenderSegment(eRimPass::Solid, -150, edge, 150, edge, 0, side, .3f, .72f, 1, true, true);
+        gArenaBackdrop::RenderSegment(eRimPass::Solid, edge, -150, edge, 150, side, 0, .3f, .72f, 1, true, true);
+    }
+    // The sky is uniform at this elevation. Previously the near-vertical
+    // rays missed all four sides of the stadium and saw the clear colour.
+    int const sky = Red(176, 128);
+    REQUIRE(sky > 0);
+    for (int x : {108, 124, 128, 132, 148})
+        CHECK(std::abs(Red(x, 128) - sky) <= 1);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+TEST_CASE("Legacy view keeps stadium lamp faces out of the floor reflection" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    glViewport(0, 0, 384, 256);
+    glClearColor(0, 0, 0, 1);
+
+    // Sample the same cached rim directly and upside down through the glass.
+    // Keep the reflected sky, but don't repeat the bright panel of either bank.
+    int const savedMirror = sr_floorMirror;
+    sr_floorMirror = rMIRROR_WALLS;
+    auto draw = [](bool reflected)
+    {
+        ProjMatrix();
+        glLoadIdentity();
+        glOrtho(-7, 21, reflected ? -32 : 0, reflected ? 0 : 32, 0, 80);
+        ModelMatrix();
+        glLoadIdentity();
+        glRotatef(-90, 1, 0, 0);
+        if (reflected)
+            glScalef(1, 1, -1);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        for (auto pass : {eRimPass::Solid, eRimPass::Lighting})
+            gArenaBackdrop::RenderSegment(pass, -7, 0, 21, 0, 0, 1, .3f, .72f, 1);
+        auto row = [=](int y) { return reflected ? 255 - y : y; };
+        return std::array<int, 3>{{Red(288, row(157)), Red(96, row(24)), Red(192, row(234))}};
+    };
+    auto const direct = draw(false);
+    auto const reflection = draw(true);
+    auto const repeated = draw(false);
+    sr_floorMirror = savedMirror;
+
+    for (int bank : {0, 1})
+    {
+        INFO("Lamp bank " << bank);
+        CHECK(direct[bank] > 60);
+        CHECK(direct[bank] < 135);
+        CHECK(4 * reflection[bank] < direct[bank]);
+    }
+    CHECK(direct[2] > 0);
+    CHECK(std::abs(reflection[2] - direct[2]) <= 2);
+    CHECK(repeated == direct);
     CHECK(glGetError() == GL_NO_ERROR);
 }
 
@@ -677,7 +767,8 @@ TEST_CASE("Legacy view rebuilds stadium buffers and preserves the caller's bindi
     };
     auto const initial = draw();
     // At the compressed stadium height the lamp at x = 14 is on row 155.
-    CHECK(Red(192, 155) > 150);
+    CHECK(Red(192, 155) > Red(192, 173) + 60);
+    CHECK(Red(192, 155) < 135);
     CHECK(draw() == initial);
     rCallbackBeforeScreenModeChange::Exec();
     CHECK(draw() == initial);
@@ -832,6 +923,48 @@ TEST_CASE("Legacy ribbon rails write depth and preserve player colour" *
     CHECK(change > 60);
     column(12);
     column(52);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+TEST_CASE("Legacy ribbon flares at the tread without relighting an older crossing" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    glViewport(0, 0, 192, 192);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    ModelMatrix();
+    glLoadIdentity();
+    glRotatef(-90, 1, 0, 0);
+
+    auto draw = [](float head)
+    {
+        gLightwallMaterial::Scope wall;
+        wall.Bind(0, head, .75f, 0, 1, 0, 1, .8f, .5f);
+        REQUIRE(gLightwallMaterial::IsActive());
+        BeginQuads();
+        glColor4f(.06f, .85f, 1, 1);
+        glTexCoord4f(0, 1, 0, .875f);
+        glVertex3f(-.75f, 0, 0);
+        glTexCoord4f(1, 1, 0, .875f);
+        glVertex3f(.75f, 0, 0);
+        glTexCoord4f(1, 0, 0, .875f);
+        glVertex3f(.75f, 0, .875f);
+        glTexCoord4f(0, 0, 0, .875f);
+        glVertex3f(-.75f, 0, .875f);
+        RenderEnd();
+    };
+
+    // Keep the sheet and wheel at the same world positions. Only the
+    // distance travelled along the trail distinguishes an old crossing.
+    draw(30);
+    int const oldFoot = Red(158, 109), oldMiddle = Red(158, 138);
+    draw(1);
+    CHECK(Red(158, 109) > oldFoot + 80);
+    CHECK(Red(158, 109) > Red(45, 109) + 60);
+    CHECK(std::abs(Red(158, 138) - oldMiddle) < 10);
     CHECK(glGetError() == GL_NO_ERROR);
 }
 
@@ -1159,6 +1292,34 @@ TEST_CASE("Legacy view reflects passing riders on the facing side of the fairing
     CHECK(panel(8) < nearSide);
     CHECK(panel(12) == farSide);
     CHECK(panel(30) == farSide);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+TEST_CASE("Legacy view keeps the track ahead clear of projected headlight cones" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    glViewport(0, 0, 360, 120);
+    ProjMatrix();
+    glLoadIdentity();
+    glOrtho(-8, 22, -5, 5, -5, 5);
+    ModelMatrix();
+    glLoadIdentity();
+    glDisable(GL_DEPTH_TEST);
+    glClearColor(0, 0, 0, 1);
+    for (bool small : {false, true})
+    {
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        gLightcycleEffects::GroundLight(1, .4f, 0, 1, small, small, 60, small ? .3f : 0.f);
+        // The coloured light pool remains beside the front wheel. Beyond
+        // the contact lighting, even a banked bike must leave the road clear.
+        CHECK(Red(114, 69) > 0);
+        std::vector<GLubyte> road(192 * 120 * 3);
+        glReadPixels(168, 0, 192, 120, GL_RGB, GL_UNSIGNED_BYTE, road.data());
+        CHECK(*std::max_element(road.begin(), road.end()) == 0);
+    }
     CHECK(glGetError() == GL_NO_ERROR);
 }
 
