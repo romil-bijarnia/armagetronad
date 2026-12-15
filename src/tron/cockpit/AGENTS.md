@@ -47,3 +47,5 @@ The cockpit system is a key part of the game's immersive experience, providing t
 
 - Compiled as part of the main game logic library (libtron.a)
 - Integrated with game loop and rendering pipeline
+
+Label faces can opt into undistorted text with `preserveAspect="true"`. Align the glyph baseline to whole pixels after correcting for the square cockpit viewport. Leave other faces at their original scale and positions.

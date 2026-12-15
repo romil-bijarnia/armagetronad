@@ -30,11 +30,16 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #ifndef DEDICATED
 
 #include "rFont.h"
+#include "rRender.h"
+#include "rScreen.h"
+#include <cmath>
 #include <numeric>
 
 namespace cWidget {
 
 bool Label::Process(tXmlParser::node cur) {
+    if (cur.IsOfType("Face"))
+        preserveAspect_ = cur.GetProp("preserveAspect") == "true";
     if (
         WithTable       ::Process(cur) ||
         WithCoordinates ::Process(cur) ||
@@ -48,6 +53,36 @@ bool Label::Process(tXmlParser::node cur) {
 
 void Label::Render()
 {
+    // The cockpit viewport is square. Text is measured in full-screen
+    // coordinates, so use the actual pixel height when rasterizing glyphs
+    // and undo the viewport stretch when drawing them. Old faces opt out.
+    bool const align = preserveAspect_ && sr_screenHeight > 0 && sr_screenWidth > 0;
+    float const aspect = align ? float(sr_screenWidth) / sr_screenHeight : 1.f;
+    float const fontHeight = m_size.y * aspect;
+    float const topY = m_position.y * aspect;
+    if (aspect != 1.f)
+    {
+        glPushMatrix();
+        glScalef(1, 1 / aspect, 1);
+    }
+
+    auto drawText = [align, aspect, fontHeight](tCoord pos, tString const &text)
+    {
+        if (align)
+        {
+            float const x = (pos.x + 1.f) * sr_screenWidth * .5f;
+            pos.x += (std::round(x) - x) * 2.f / sr_screenWidth;
+        }
+        rTextField field(pos.x, pos.y, fontHeight, sr_fontCockpit);
+        if (align)
+        {
+            // FTGL draws from the baseline after the field applies its minimum height.
+            float const y = (pos.y + aspect - field.GetCHeight()) * sr_screenHeight * .5f;
+            field.SetTop(pos.y + (std::round(y) - y) * 2.f / sr_screenHeight);
+        }
+        field << text;
+    };
+
     std::deque<std::deque<tString> > contents;
     unsigned maxlen = 0;
     {
@@ -65,7 +100,7 @@ void Label::Render()
                 for(std::deque<tValue::Set>::iterator k(j->begin()); k!=j->end(); ++k) {
                     result += k->GetVal().GetString();
                 }
-                float size = rTextField::GetTextLength(result, m_size.y, true);
+                float size = rTextField::GetTextLength(result, fontHeight, true);
                 if(size > *m) {
                     *m = size;
                 }
@@ -77,30 +112,30 @@ void Label::Render()
         int height = m_table.size();
         float width = std::accumulate(coloumns.begin(), coloumns.end(), float()) + (maxlen - 1)*m_size.x;
 
-        tCoord captionloc(m_position.x + (width-rTextField::GetTextLength(m_caption, m_size.y))/2., 0);
+        tCoord captionloc(m_position.x + (width - rTextField::GetTextLength(m_caption, fontHeight)) / 2., 0);
         if(m_captionloc == top) {
-            captionloc.y = m_position.y + m_size.y;
+            captionloc.y = topY + fontHeight;
         } else if(m_captionloc) {
-            captionloc.y = m_position.y - height*m_size.y;
+            captionloc.y = topY - height * fontHeight;
         }
-        rTextField c(captionloc.x,captionloc.y,m_size.y,sr_fontCockpit);
-        c<<m_caption;
+        drawText(captionloc, m_caption);
     }
 
-    tCoord pos(0.,m_position.y);
+    tCoord pos(0., topY);
     //now displaying the results
     {
         for(std::deque<std::deque<tString> >::iterator i(contents.begin()); i != contents.end(); ++i) {
             pos.x = m_position.x;
             std::deque<float>::iterator m(coloumns.begin());
             for(std::deque<tString>::iterator j(i->begin()); j != i->end(); ++j, ++m) {
-                rTextField c(pos.x,pos.y,m_size.y, sr_fontCockpit);
-                c<<*j;
+                drawText(pos, *j);
                 pos.x += *m+m_size.x;
             }
-            pos.y -= m_size.y;
+            pos.y -= fontHeight;
         }
     }
+    if (aspect != 1.f)
+        glPopMatrix();
 }
 
 }

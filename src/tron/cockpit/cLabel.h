@@ -41,6 +41,8 @@ namespace cWidget {
 
 //! Processes and renders a Table of values with an optional caption
 class Label : public WithCoordinates, public WithCaption, public WithTable {
+    bool preserveAspect_ = false;
+
 public:
     virtual ~Label() { }; //!< Do- nothing destructor
 

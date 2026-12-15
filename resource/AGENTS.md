@@ -49,3 +49,4 @@ Resource loading in the game uses a search path that typically includes:
 - Excludes CVS directories and backup files (`*~`, `*.bak`, etc.)
 - Resources are copied, not compiled
 - Installed to `${datadir}/resource/` or `${datadir}/resource/included/`
+- Update `proto/cockpit.dtd` alongside new cockpit XML attributes. Existing faces keep their original text proportions by default.

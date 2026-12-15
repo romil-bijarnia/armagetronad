@@ -39,4 +39,8 @@ The proto directory contains prototype resource files including textures, models
 
 ## Optional Legacy cockpit
 
-`Romil/blacklight.aacockpit.xml` supplies the compact HUD selected by the Legacy profile. Classic selects the existing Anonymous standard cockpit.
+`Romil/blacklight.aacockpit.xml` supplies the compact HUD selected by the Legacy profile. Classic selects the existing Anonymous standard cockpit. Use `preserveAspect="true"` on label faces to render text at the intended pixel height.
+
+Keep the score and three instruments in the lower left, with the team counts, map, ping and optional frame rate in the lower right. Both backgrounds fade out before the centre to leave the trail visible. The rubber reading shows usage against the server limit. Amber indicates exhausted rubber or a brake reserve of 20% or less.
+
+Keep the frame rate and its unit under matching `SHOW_FPS` conditions. The numeric operand goes on the left because it provides the comparison operator. Check both a 16:9 replay and a 4:3 replay when adjusting spacing.

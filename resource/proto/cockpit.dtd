@@ -239,6 +239,7 @@ file that contains more information on the image and may be a case of YouMightNe
 <!ATTLIST Color at CDATA "0">
 
 <!ELEMENT Face (Table?)>
+<!ATTLIST Face preserveAspect (true|false) "false">
 
 <!ELEMENT Table (Row+)>
 

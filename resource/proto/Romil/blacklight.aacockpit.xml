@@ -3,51 +3,111 @@
 
 <Resource type="aacockpit" name="blacklight" version="1.0" author="Romil" category="">
     <Cockpit version="1.0">
+        <WidgetTemplate id="caption">
+            <Size height="0.035" width="0.012" />
+            <Caption location="off" />
+        </WidgetTemplate>
+        <WidgetTemplate id="value">
+            <Size height="0.046" width="0.012" />
+            <Caption location="off" />
+        </WidgetTemplate>
+        <WidgetTemplate id="network">
+            <Size height="0.029" width="0.012" />
+            <Caption location="off" />
+        </WidgetTemplate>
         <WidgetTemplate id="meter">
-            <Size height="0.007" width="0.155" />
             <ShowCurrent value="false" />
             <ShowMaximum value="false" />
             <ShowMinimum value="false" />
             <Caption location="off" />
             <Background>
-                <Solid><Color r="0.16" g="0.22" b="0.27" alpha="0.72" /></Solid>
+                <Solid><Color r="0.17" g="0.30" b="0.36" alpha="0.76" /></Solid>
             </Background>
             <Foreground>
-                <Solid><Color r="0.48" g="0.73" b="0.79" alpha="0.96" /></Solid>
+                <Gradient orientation="vertical">
+                    <Color at="0" r="0.04" g="0.65" b="0.84" alpha="0.84" />
+                    <Color at="0.65" r="0.55" g="0.96" b="1" alpha="1" />
+                    <Color at="1" r="0.91" g="1" b="1" alpha="1" />
+                </Gradient>
             </Foreground>
             <LineColor>
-                <Solid><Color r="0" g="0" b="0" alpha="0" /></Solid>
+                <Solid><Color r="0.94" g="1" b="1" alpha="0.95" /></Solid>
             </LineColor>
         </WidgetTemplate>
-        <WidgetTemplate id="caption">
-            <Size height="0.025" width="0.012" />
-            <Caption location="off" />
-        </WidgetTemplate>
-
-        <!-- Quiet backing keeps the readouts legible over trails and explosions. -->
-        <Rectangle>
+        <WidgetTemplate id="fixed">
             <DataSet>
                 <AtomicData field="source" source="0" />
                 <AtomicData field="minimum" source="0" />
                 <AtomicData field="maximum" source="1" />
             </DataSet>
-            <Position x="-0.31" y="-0.897" />
-            <Size width="0.64" height="0.079" />
+        </WidgetTemplate>
+        <WidgetTemplate id="tick">
+            <Size width="0.0011" height="0.006" />
+            <Background><Solid><Color r="0" g="0.045" b="0.07" alpha="0.9" /></Solid></Background>
+        </WidgetTemplate>
+
+        <WidgetTemplate id="mapEdge">
+            <Size width="0.12" height="0.0015" />
             <Background>
-                <Solid><Color r="0.025" g="0.037" b="0.05" alpha="0.78" /></Solid>
+                <Gradient orientation="horizontal">
+                    <Color at="0" r="0.69" g="0.99" b="1" alpha="1" />
+                    <Color at="0.11" r="0.25" g="0.74" b="0.88" alpha="0.28" />
+                    <Color at="0.89" r="0.25" g="0.74" b="0.88" alpha="0.28" />
+                    <Color at="1" r="0.69" g="0.99" b="1" alpha="1" />
+                </Gradient>
+            </Background>
+        </WidgetTemplate>
+
+        <!-- Driver instruments. Fade the backing out well before the rear wheel. -->
+        <Rectangle usetemplate="fixed">
+            <Position x="-0.66" y="-0.852" />
+            <Size width="0.34" height="0.148" />
+            <Background>
+                <Gradient orientation="horizontal">
+                    <Color at="0" r="0.004" g="0.026" b="0.045" alpha="0.80" />
+                    <Color at="0.75" r="0.004" g="0.026" b="0.045" alpha="0.60" />
+                    <Color at="1" r="0.004" g="0.026" b="0.045" alpha="0" />
+                </Gradient>
+            </Background>
+        </Rectangle>
+        <Label usetemplate="caption">
+            <DataSet id="score"><AtomicData source="current_score" precision="0" /></DataSet>
+            <Position x="-0.95" y="-0.710" />
+            <Face preserveAspect="true"><Table><Row><Cell>
+                <Text value="0xa3c6d1SCORE  0xf3fdff" /><GameData data="score" />
+            </Cell></Row></Table></Face>
+        </Label>
+        <Label usetemplate="caption">
+            <DataSet id="leader"><AtomicData source="top_score" precision="0" /></DataSet>
+            <Position x="-0.73" y="-0.710" />
+            <Face preserveAspect="true"><Table><Row><Cell>
+                <Text value="0xa3c6d1LEADER  0xf3fdff" /><GameData data="leader" />
+            </Cell></Row></Table></Face>
+        </Label>
+        <Rectangle usetemplate="fixed">
+            <Position x="-0.70" y="-0.770" />
+            <Size width="0.25" height="0.0015" />
+            <Background>
+                <Gradient orientation="horizontal">
+                    <Color at="0" r="0.75" g="0.98" b="1" alpha="1" />
+                    <Color at="0.12" r="0.35" g="0.90" b="1" alpha="0.75" />
+                    <Color at="1" r="0.27" g="0.71" b="0.83" alpha="0.15" />
+                </Gradient>
             </Background>
         </Rectangle>
 
         <Label usetemplate="caption">
-            <Position x="-0.92" y="-0.845" />
-            <Face><Table><Row><Cell><Text value="0x8ca2afSPEED" /></Cell></Row></Table></Face>
+            <Position x="-0.95" y="-0.773" />
+            <Face preserveAspect="true"><Table><Row><Cell><Text value="0x93ecf8S P E E D" /></Cell></Row></Table></Face>
         </Label>
         <Label>
-            <DataSet id="speed"><AtomicData source="player_speed" precision="0" /></DataSet>
-            <Position x="-0.92" y="-0.882" />
-            <Size width="0.012" height="0.047" />
+            <DataSet id="speed"><AtomicData source="player_speed" precision="0" minwidth="3" /></DataSet>
+            <Position x="-0.95" y="-0.770" />
+            <Size width="0.012" height="0.135" />
             <Caption location="off" />
-            <Face><Table><Row><Cell><Text value="0xe8eef2" /><GameData data="speed" /></Cell></Row></Table></Face>
+            <Face preserveAspect="true"><Table><Row><Cell>
+                <Text value="0xf2fdff" /><GameData data="speed" />
+            </Cell></Row></Table></Face>
         </Label>
         <BarGauge usetemplate="meter">
             <DataSet>
@@ -55,22 +115,30 @@
                 <AtomicData field="minimum" source="0" />
                 <AtomicData field="maximum" source="max_speed" />
             </DataSet>
-            <Position x="-0.765" y="-0.955" />
+            <Position x="-0.86" y="-0.936" />
+            <Size width="0.09" height="0.012" />
         </BarGauge>
+        <Rectangle usetemplate="fixed tick"><Position x="-0.905" y="-0.930" /></Rectangle>
+        <Rectangle usetemplate="fixed tick"><Position x="-0.860" y="-0.930" /></Rectangle>
+        <Rectangle usetemplate="fixed tick"><Position x="-0.815" y="-0.930" /></Rectangle>
 
         <Label usetemplate="caption">
-            <Position x="-0.48" y="-0.845" />
-            <Face><Table><Row><Cell><Text value="0x8ca2afRUBBER USED" /></Cell></Row></Table></Face>
+            <Position x="-0.73" y="-0.773" />
+            <Face preserveAspect="true"><Table><Row><Cell><Text value="0xb4dbe4RUBBER" /></Cell></Row></Table></Face>
         </Label>
-        <Label>
+        <Label usetemplate="value">
+            <DataSet id="rubberColor">
+                <Conditional lvalue="player_rubber" operator="ge" rvalue="cycle_rubber">
+                    <IfTrue><AtomicData source="0xffb66c" /></IfTrue>
+                    <IfFalse><AtomicData source="0xf2fdff" /></IfFalse>
+                </Conditional>
+            </DataSet>
             <DataSet id="used"><AtomicData source="player_rubber" precision="1" /></DataSet>
             <DataSet id="budget"><AtomicData source="cycle_rubber" precision="1" /></DataSet>
-            <Position x="-0.48" y="-0.887" />
-            <Size width="0.012" height="0.036" />
-            <Caption location="off" />
-            <Face><Table><Row><Cell>
-                <Text value="0xe8eef2" /><GameData data="used" />
-                <Text value="0x8ca2af / " /><GameData data="budget" />
+            <Position x="-0.605" y="-0.762" />
+            <Face preserveAspect="true"><Table><Row><Cell>
+                <GameData data="rubberColor" /><GameData data="used" />
+                <Text value="0x92bdcc/" /><GameData data="budget" />
             </Cell></Row></Table></Face>
         </Label>
         <BarGauge usetemplate="meter">
@@ -79,21 +147,31 @@
                 <AtomicData field="minimum" source="0" />
                 <AtomicData field="maximum" source="cycle_rubber" />
             </DataSet>
-            <Position x="-0.325" y="-0.955" />
+            <Position x="-0.59" y="-0.844" />
+            <Size width="0.14" height="0.012" />
         </BarGauge>
+        <Rectangle usetemplate="fixed tick"><Position x="-0.66" y="-0.838" /></Rectangle>
+        <Rectangle usetemplate="fixed tick"><Position x="-0.59" y="-0.838" /></Rectangle>
+        <Rectangle usetemplate="fixed tick"><Position x="-0.52" y="-0.838" /></Rectangle>
 
         <Label usetemplate="caption">
-            <Position x="-0.04" y="-0.845" />
-            <Face><Table><Row><Cell><Text value="0x8ca2afBRAKE RESERVE" /></Cell></Row></Table></Face>
+            <Position x="-0.73" y="-0.866" />
+            <Face preserveAspect="true"><Table><Row><Cell><Text value="0xb4dbe4BRAKE" /></Cell></Row></Table></Face>
         </Label>
-        <Label>
+        <Label usetemplate="value">
+            <DataSet id="brakeColor">
+                <Conditional lvalue="player_brakes" operator="le" rvalue="0.2">
+                    <IfTrue><AtomicData source="0xffb66c" /></IfTrue>
+                    <IfFalse><AtomicData source="0xf2fdff" /></IfFalse>
+                </Conditional>
+            </DataSet>
             <DataSet id="reserve">
                 <Math type="product" lvalue="player_brakes" rvalue="100" precision="0" />
             </DataSet>
-            <Position x="-0.04" y="-0.882" />
-            <Size width="0.012" height="0.047" />
-            <Caption location="off" />
-            <Face><Table><Row><Cell><Text value="0xe8eef2" /><GameData data="reserve" /><Text value="%" /></Cell></Row></Table></Face>
+            <Position x="-0.605" y="-0.855" />
+            <Face preserveAspect="true"><Table><Row><Cell>
+                <GameData data="brakeColor" /><GameData data="reserve" /><Text value="0x92bdcc%" />
+            </Cell></Row></Table></Face>
         </Label>
         <BarGauge usetemplate="meter">
             <DataSet>
@@ -101,32 +179,44 @@
                 <AtomicData field="minimum" source="0" />
                 <AtomicData field="maximum" source="1" />
             </DataSet>
-            <Position x="0.115" y="-0.955" />
+            <Position x="-0.59" y="-0.936" />
+            <Size width="0.14" height="0.012" />
         </BarGauge>
+        <Rectangle usetemplate="fixed tick"><Position x="-0.66" y="-0.930" /></Rectangle>
+        <Rectangle usetemplate="fixed tick"><Position x="-0.59" y="-0.930" /></Rectangle>
+        <Rectangle usetemplate="fixed tick"><Position x="-0.52" y="-0.930" /></Rectangle>
 
+        <!-- Arena. Keep the live team counts with the corresponding map. -->
+        <Rectangle usetemplate="fixed">
+            <Position x="0.78" y="-0.76" />
+            <Size width="0.22" height="0.24" />
+            <Background>
+                <Gradient orientation="horizontal">
+                    <Color at="0" r="0.004" g="0.026" b="0.045" alpha="0" />
+                    <Color at="0.36" r="0.004" g="0.026" b="0.045" alpha="0.60" />
+                    <Color at="1" r="0.004" g="0.026" b="0.045" alpha="0.80" />
+                </Gradient>
+            </Background>
+        </Rectangle>
         <Label usetemplate="caption">
-            <DataSet id="score"><AtomicData source="current_score" precision="0" /></DataSet>
-            <DataSet id="leader"><AtomicData source="top_score" precision="0" /></DataSet>
-            <DataSet id="enemies"><AtomicData source="enemies_alive" precision="0" /></DataSet>
-            <DataSet id="team"><AtomicData source="friends_alive" precision="0" /></DataSet>
-            <Position x="-0.94" y="-0.76" />
-            <Face><Table><Row><Cell>
-                <Text value="0x8ca2afSCORE  0xe8eef2" /><GameData data="score" />
-                <Text value="0x8ca2af    LEADER  0xe8eef2" /><GameData data="leader" />
-                <Text value="0x8ca2af    ENEMIES  0xe8eef2" /><GameData data="enemies" />
-                <Text value="0x8ca2af    TEAM ALIVE  0xe8eef2" /><GameData data="team" />
+            <DataSet id="team"><AtomicData source="friends_alive" precision="0" minwidth="2" /></DataSet>
+            <Position x="0.71" y="-0.532" />
+            <Face preserveAspect="true"><Table><Row><Cell>
+                <Text value="0x93ecf8TEAM 0xf2fdff" /><GameData data="team" />
             </Cell></Row></Table></Face>
         </Label>
-
         <Label usetemplate="caption">
-            <Position x="0.72" y="-0.602" />
-            <Face><Table><Row><Cell><Text value="0x8ca2afARENA" /></Cell></Row></Table></Face>
+            <DataSet id="enemies"><AtomicData source="enemies_alive" precision="0" minwidth="2" /></DataSet>
+            <Position x="0.858" y="-0.532" />
+            <Face preserveAspect="true"><Table><Row><Cell>
+                <Text value="0xffbd81FOES 0xf2fdff" /><GameData data="enemies" />
+            </Cell></Row></Table></Face>
         </Label>
         <Map>
-            <Position x="0.835" y="-0.765" />
-            <Size width="0.115" height="0.135" />
+            <Position x="0.83" y="-0.737" />
+            <Size width="0.12" height="0.155" />
             <Background>
-                <Solid><Color r="0.025" g="0.037" b="0.05" alpha="0.82" /></Solid>
+                <Solid><Color r="0.007" g="0.033" b="0.053" alpha="0.87" /></Solid>
             </Background>
             <MapModes toggleKey="1">
                 <MapMode mode="full" rotation="spawn" />
@@ -134,13 +224,32 @@
                 <MapMode mode="full" rotation="fixed" />
             </MapModes>
         </Map>
-        <Label>
+        <Rectangle usetemplate="fixed mapEdge"><Position x="0.83" y="-0.582" /></Rectangle>
+        <Rectangle usetemplate="fixed mapEdge"><Position x="0.83" y="-0.892" /></Rectangle>
+
+        <Label usetemplate="network">
             <DataSet id="ping"><AtomicData source="current_ping" precision="0" /></DataSet>
-            <Position x="0.72" y="-0.94" />
-            <Size width="0.01" height="0.022" />
-            <Caption location="off" />
-            <Face><Table><Row><Cell>
-                <Text value="0x8ca2afPING  0xe8eef2" /><GameData data="ping" /><Text value="0x8ca2af ms" />
+            <Position x="0.71" y="-0.907" />
+            <Face preserveAspect="true"><Table><Row><Cell>
+                <Text value="0xa3c6d1PING 0xf2fdff" /><GameData data="ping" /><Text value="0xa3c6d1 ms" />
+            </Cell></Row></Table></Face>
+        </Label>
+        <Label usetemplate="network">
+            <DataSet id="rate">
+                <Conditional field="source" lvalue="1" operator="eq" rvalue="SHOW_FPS">
+                    <IfTrue><AtomicData source="current_framerate" precision="0" minwidth="3" fill=" " /></IfTrue>
+                    <IfFalse><AtomicData source="" /></IfFalse>
+                </Conditional>
+            </DataSet>
+            <DataSet id="unit">
+                <Conditional field="source" lvalue="1" operator="eq" rvalue="SHOW_FPS">
+                    <IfTrue><AtomicData source=" FPS" /></IfTrue>
+                    <IfFalse><AtomicData source="" /></IfFalse>
+                </Conditional>
+            </DataSet>
+            <Position x="0.875" y="-0.907" />
+            <Face preserveAspect="true"><Table><Row><Cell>
+                <Text value="0xf2fdff" /><GameData data="rate" /><Text value="0xa3c6d1" /><GameData data="unit" />
             </Cell></Row></Table></Face>
         </Label>
     </Cockpit>
