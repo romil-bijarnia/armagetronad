@@ -12,6 +12,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 // Query the active pass so the test works for mirrors and split screens.
 // Never bake visibility or a reduced mesh into a persistent display list.
@@ -40,10 +43,20 @@ public:
         }
     }
 
+    // The floor pass reverses the world Z axis. A rear-view camera flips
+    // its projection instead, so it still sees the direct stadium lamps.
+    bool FloorReflection() const
+    {
+        if (recording)
+            return false;
+        return view[0] * (view[5] * view[10] - view[6] * view[9])
+             + view[1] * (view[6] * view[8] - view[4] * view[10])
+             + view[2] * (view[4] * view[9] - view[5] * view[8]) < 0;
+    }
+
     static bool BoundedSubmissions()
     {
-        return std::strstr(gl_renderer, "Apple M3 Max (G15C") &&
-               std::strstr(gl_vendor, "Mesa") && !rDisplayList::IsRecording();
+        return sr_IsAsahiG15C() && !rDisplayList::IsRecording();
     }
 
     // Large Legacy scenes can exhaust the G15C tiler's parameter buffer on
@@ -91,12 +104,155 @@ public:
         float x, y;
     };
 
+    struct Position { float x, y, z; };
+    struct Pose { float shift, roll; };
+
+    // A false result leaves visibility to the GPU for the entire part.
+    // The caller supplies a model-to-clip matrix and a single-sample viewport.
+    static bool Project(Position const* points, Pose const* weights, std::size_t count,
+                        float lean, float const* matrix, float width, float height, Pixel* screen)
+    {
+        std::size_t i = 0;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+        // Project four rigid vertices together. A near-plane crossing
+        // requires the same conservative fallback as the scalar path.
+        if (lean == 0.f)
+        {
+            float32x4_t const half = vdupq_n_f32(.5f);
+            for (; i + 4 <= count; i += 4)
+            {
+                float xyz[12];
+                static_assert(sizeof(xyz) == 4 * sizeof(Position), "Packed XYZ positions");
+                std::memcpy(xyz, points + i, sizeof(xyz));
+                auto const p = vld3q_f32(xyz);
+                auto clip = [&](int row)
+                {
+                    return matrix[row] * p.val[0] + matrix[row + 4] * p.val[1]
+                         + matrix[row + 8] * p.val[2] + vdupq_n_f32(matrix[row + 12]);
+                };
+                auto const w = clip(3);
+                if (!(vminvq_f32(w) > .5f))
+                    return false;
+                auto const scale = half / w;
+                float32x4x2_t const xy = {{
+                    width * (clip(0) * scale + half) - half,
+                    height * (clip(1) * scale + half) - half
+                }};
+                float pixels[8];
+                vst2q_f32(pixels, xy);
+                static_assert(sizeof(pixels) == 4 * sizeof(Pixel), "Packed XY projections");
+                std::memcpy(screen + i, pixels, sizeof(pixels));
+            }
+        }
+#endif
+        for (; i < count; ++i)
+        {
+            Position p = points[i];
+            if (lean != 0)
+            {
+                // Match the rider vertex shader's roll about the spine.
+                float const s = lean * weights[i].roll, c = 1 - .5f * s * s;
+                float const z = p.z - 1.5f;
+                p.z = s * p.y + c * z + 1.5f;
+                p.y = c * p.y - s * z + weights[i].shift * lean;
+            }
+            auto clip = [&](int row)
+            {
+                return matrix[row] * p.x + matrix[row + 4] * p.y + matrix[row + 8] * p.z + matrix[row + 12];
+            };
+            float const w = clip(3);
+            if (!(w > .5f))
+                return false;
+            float const scale = .5f / w;
+            screen[i] = {width * (clip(0) * scale + .5f) - .5f,
+                         height * (clip(1) * scale + .5f) - .5f};
+        }
+        return true;
+    }
+
+    static constexpr float samplePad = .0625f;
+
+    // Output has room for count indices. Write the surviving triangles
+    // in submission order, including a short final group.
+    static GLsizei FilterTriangles(Pixel const* screen, GLuint const* indices, GLsizei count,
+                                   int winding, GLuint* output)
+    {
+        GLsizei i = 0, used = 0;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+        // Four triangles per vector. Every lane uses the same sample grid,
+        // winding margin and edge tie rules as CanCoverPixel below.
+        using Four = float32x4_t;
+        Four const pad = vdupq_n_f32(samplePad);
+        Four const one = vdupq_n_f32(1.f);
+        auto point = [&](GLuint index)
+        {
+            float32x2_t xy;
+            static_assert(sizeof(Pixel) == sizeof(xy), "Packed XY coordinates");
+            std::memcpy(&xy, &screen[index], sizeof(xy));
+            return xy;
+        };
+        auto gather = [&](GLuint const* v)
+        {
+            auto const lo = vcombine_f32(point(v[0]), point(v[3]));
+            auto const hi = vcombine_f32(point(v[6]), point(v[9]));
+            return vuzpq_f32(lo, hi);
+        };
+        for (; i <= count - 12; i += 12)
+        {
+            auto const a = gather(indices + i), b = gather(indices + i + 1), c = gather(indices + i + 2);
+            Four const ax = a.val[0], ay = a.val[1], bx = b.val[0], by = b.val[1], cx = c.val[0], cy = c.val[1];
+            Four const x0 = vrndpq_f32(vminq_f32(ax, vminq_f32(bx, cx)) - pad);
+            Four const y0 = vrndpq_f32(vminq_f32(ay, vminq_f32(by, cy)) - pad);
+            Four const x1 = vmaxq_f32(ax, vmaxq_f32(bx, cx)) + pad;
+            Four const y1 = vmaxq_f32(ay, vmaxq_f32(by, cy)) + pad;
+            auto keep = ~(vcgtq_f32(x0, x1) | vcgtq_f32(y0, y1));
+            Four const dx = bx - ax, dy = by - ay, ex = cx - ax, ey = cy - ay;
+            Four const area = dx * ey - dy * ex;
+            if (winding)
+            {
+                Four const margin = 2.f * pad * (vabsq_f32(dx) + vabsq_f32(dy) + vabsq_f32(ex) + vabsq_f32(ey) + 4.f * pad);
+                keep &= ~vcltq_f32(area * static_cast<float>(winding), -margin);
+            }
+            auto const single = vcltq_f32(x1 - x0, one) & vcltq_f32(y1 - y0, one);
+            if (vmaxvq_u32(single & keep))
+            {
+                auto outside = [&](Four px, Four py, Four qx, Four qy)
+                {
+                    Four const x = qx - px, y = qy - py;
+                    Four const cross = x * (y0 - py) - y * (x0 - px);
+                    Four const directed = vbslq_f32(vcgtzq_f32(area), cross, -cross);
+                    return vcltq_f32(directed, -pad * (vabsq_f32(x) + vabsq_f32(y)));
+                };
+                keep &= ~(single & (outside(ax, ay, bx, by) | outside(bx, by, cx, cy) | outside(cx, cy, ax, ay)));
+            }
+            // A rejected lane writes into the unused suffix. The next
+            // accepted lane overwrites it. Only the compact prefix is drawn.
+            for (int lane = 0; lane < 4; ++lane)
+            {
+                std::memcpy(output + used, indices + i + 3 * lane, 3 * sizeof(GLuint));
+                used += keep[lane] & 3;
+            }
+        }
+#endif
+        for (; i <= count - 3; i += 3)
+        {
+            GLuint const a = indices[i], b = indices[i + 1], c = indices[i + 2];
+            if (CanCoverPixel(screen[a], screen[b], screen[c], winding))
+            {
+                output[used++] = a;
+                output[used++] = b;
+                output[used++] = c;
+            }
+        }
+        return used;
+    }
+
     // Projected coordinates have integer pixel centres. On a single-sample
     // target a triangle between centres costs tiler space but draws nothing.
     // Expand by 1/16 pixel for subpixel snapping and transform roundoff.
     static bool CanCoverPixel(Pixel a, Pixel b, Pixel c, int winding)
     {
-        constexpr float pad = .0625f;
+        constexpr float pad = samplePad;
         float const x0 = std::ceil(std::min({a.x, b.x, c.x}) - pad);
         float const x1 = std::max({a.x, b.x, c.x}) + pad;
         if (x0 > x1)

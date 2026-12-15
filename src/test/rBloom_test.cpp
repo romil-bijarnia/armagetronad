@@ -452,6 +452,82 @@ TEST_CASE("Legacy view retains silhouette samples and mirrored winding")
     CHECK(intact);
 }
 
+TEST_CASE("Legacy bike projection keeps pixel centres, rider lean and near-plane fallback")
+{
+    // A full vector and a partial group, including opposite sides of the axle.
+    gLegacyView::Position const points[] = {
+        {-1, 0, 0}, {0, 1, 1}, {1, -1, 2}, {2, 2, -2}, {0, 1, 1.5f}, {-1, 0, 0}
+    };
+    gLegacyView::Pose weights[6] = {};
+    weights[4] = {.5f, 1};
+    float matrix[] = {1,0,0,0, 0,1,0,0, 0,0,0,-1, 0,0,0,4};
+    gLegacyView::Pixel screen[6];
+    auto project = [&](float lean)
+    {
+        return gLegacyView::Project(points, weights, 6, lean, matrix, 120, 60, screen);
+    };
+    REQUIRE(project(0));
+    for (int i = 0; i < 6; ++i)
+    {
+        float const depth = 4 - points[i].z;
+        CHECK(screen[i].x == doctest::Approx(59.5f + 60 * points[i].x / depth));
+        CHECK(screen[i].y == doctest::Approx(29.5f + 30 * points[i].y / depth));
+    }
+    REQUIRE(project(.5f));
+    CHECK(screen[4].y == doctest::Approx(29.5f + 30 * 1.125f / 2.f));
+    CHECK(screen[5].x == screen[0].x);
+    matrix[15] = 2.5f;
+    CHECK_FALSE(project(0));
+    matrix[15] = 2.75f;
+    CHECK_FALSE(project(1));
+}
+
+TEST_CASE("Legacy bike batches preserve scalar pixel coverage and index order")
+{
+    using Pixel = gLegacyView::Pixel;
+    std::vector<Pixel> points;
+    std::vector<GLuint> indices;
+    auto add = [&](Pixel a, Pixel b, Pixel c)
+    {
+        GLuint const start = static_cast<GLuint>(points.size());
+        points.insert(points.end(), {c, a, b});
+        indices.insert(indices.end(), {start + 1, start + 2, start});
+    };
+    for (int i = 0; i < 256; ++i)
+    {
+        // Alternate visible triangles, subpixel misses, reversed winding
+        // and fragile silhouettes through all four lanes.
+        float const x = std::cos(i * .05f), y = std::sin(i * .05f);
+        Pixel const first = {-x, -y}, last = {x, y}, tip = {-.01f * y, .01f * x};
+        add(first, last, tip);
+        add({.1f, -3}, {.9f, 3}, {.5f, -2});
+        add({-.1f, .8f}, {.8f, -.1f}, {.8f, .8f});
+        add(last, first, tip);
+        add({-2, -1}, {2, -1}, {0, 2});
+        add({0, 2}, {2, -1}, {-2, -1});
+        add({x, y}, {y, x}, {.51f * x, .51f * y});
+    }
+    for (int winding : {-1, 0, 1})
+    {
+        for (int tail = 0; tail < 4; ++tail)
+        {
+            GLsizei const count = static_cast<GLsizei>(indices.size()) - 3 * tail;
+            std::vector<GLuint> expected, output(count + 1, ~0u);
+            for (int i = 0; i < count; i += 3)
+            {
+                GLuint const a = indices[i], b = indices[i + 1], c = indices[i + 2];
+                if (gLegacyView::CanCoverPixel(points[a], points[b], points[c], winding))
+                    expected.insert(expected.end(), {a, b, c});
+            }
+            auto const used = gLegacyView::FilterTriangles(points.data(), indices.data(), count, winding, output.data());
+            REQUIRE(used == static_cast<GLsizei>(expected.size()));
+            CHECK(output.back() == ~0u);
+            output.resize(used);
+            CHECK(output == expected);
+        }
+    }
+}
+
 TEST_CASE("Legacy view preserves the last triangle across G15C submissions" *
           doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
 {
@@ -949,6 +1025,48 @@ TEST_CASE("Legacy ribbon colours carry through to the wheel lights" *
     CHECK(glGetError() == GL_NO_ERROR);
 }
 
+TEST_CASE("Legacy view confines the hot vent light to the side of the body" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    glViewport(0, 0, 128, 128);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    ModelMatrix();
+    glLoadIdentity();
+    glRotatef(-90, 1, 0, 0);
+    gLightcycleMaterial::Scope material(.06f, .85f, 1, -1.45f, 1.55f, .65f, .62f);
+    REQUIRE(material.IsActive());
+    GLfloat const emissive[] = {1, 1, 1, 1};
+    auto panel = [](GLfloat const* light)
+    {
+        glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, light);
+        glMultiTexCoord3f(GL_TEXTURE1, 1, 0, 0);
+        glMultiTexCoord1f(GL_TEXTURE3, 0);
+        BeginQuads();
+        glVertex3f(-.7f, .18f, .45f);
+        glVertex3f(.7f, .18f, .45f);
+        glVertex3f(.7f, .18f, .95f);
+        glVertex3f(-.7f, .18f, .95f);
+        RenderEnd();
+    };
+    panel(emissive);
+    // Sample the weak channel. The vent has a white core while nearby
+    // inlays on the same panel retain the player's cyan.
+    CHECK(Red(80, 110) > Red(40, 110) + 90);
+    CHECK(Red(80, 110) > Red(80, 95) + 90);
+
+    // From above the metal lip occludes the recessed emitters. Their
+    // light should still show between the ribs on the cover.
+    GLfloat const dark[] = {0, 0, 0, 1};
+    panel(dark);
+    CHECK(Red(80, 110) > Red(80, 107) + 60);
+    CHECK(Red(80, 110) > Red(40, 110) + 60);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
 TEST_CASE("Legacy view keeps a crisp trim edge and stable subpixel brightness" *
           doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
 {
@@ -1265,6 +1383,48 @@ TEST_CASE("Legacy wheel lips catch a narrower highlight than the satin barrel" *
     CHECK(lip > satin + 30);
     CHECK(lip - patch(2, .91f) > satin - patch(1, .91f));
     CHECK(patch(5, .835f) < satin);
+    // Perspective interpolation can perturb a constant finish identifier.
+    CHECK(std::abs(patch(1.00001f, .835f) - satin) <= 1);
+    CHECK(std::abs(patch(4.99999f, .835f) - patch(5, .835f)) <= 1);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+TEST_CASE("Legacy helmet reflects the canopy without lighting the same patch of suit" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    glViewport(0, 0, 65, 65);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    ProjMatrix();
+    glLoadIdentity();
+    glOrtho(-1, 1, -1, 1, 1, 10);
+    ModelMatrix();
+    glLoadIdentity();
+    glTranslatef(0, 0, -5);
+    gLightcycleMaterial::Scope material(.06f, .85f, 1, -1.45f, 1.55f, .65f, .62f);
+    REQUIRE(material.IsActive());
+    glMultiTexCoord3f(GL_TEXTURE1, 3, 0, 0);
+    glMultiTexCoord1f(GL_TEXTURE3, 2);
+    GLfloat const dark[] = {0, 0, 0, 1};
+    glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, dark);
+    auto sample = [](float part, float elevation)
+    {
+        float const z = std::sqrt(.5f * (1 + elevation));
+        glTexCoord4f(part, .24f, 0, 0);
+        BeginQuads();
+        glNormal3f(std::sqrt(1 - z * z), 0, z);
+        glVertex3f(-.4f, -.4f, 0);
+        glVertex3f(.4f, -.4f, 0);
+        glVertex3f(.4f, .4f, 0);
+        glVertex3f(-.4f, .4f, 0);
+        RenderEnd();
+        return Red(32, 32);
+    };
+    CHECK(sample(1, .74f) > sample(0, .74f) + 25);
+    CHECK(sample(1, .74f) > sample(1, .35f) + 25);
     CHECK(glGetError() == GL_NO_ERROR);
 }
 

@@ -70,6 +70,8 @@ TEST_CASE("Lightcycle detail changes keep the same parts, axles and tyre contact
         bool grip[2] = {}, peg[2] = {}, shoulder[2] = {};
         bool pinned = true, bounded = true, visor = false;
         bool seam = false, fabric = false;
+        bool tagged = true, helmet = false, brow = false;
+        float shieldLow = 2, shieldHigh = 0;
         for (int material : {0, 5, 7})
             for (auto const& v : asset.parts[3][material])
             {
@@ -94,15 +96,34 @@ TEST_CASE("Lightcycle detail changes keep the same parts, axles and tyre contact
                     peg[side] = true;
                 if (x > .32f && x < .62f && y > .26f && z > 1.4f && travel > .08f && roll < 0)
                     shoulder[side] = true;
-                if (material == 0 && v.optical[0] < 0 && travel > .14f && roll > 0)
-                    visor = true;
+                // The helmet is rigid and rolls opposite the shoulders.
+                // Every detail level needs a distinct shield and brow.
+                float const tag = v.optical[0];
+                if (roll > 0)
+                {
+                    tagged &= travel > .14f && (tag == 1 || (tag == -1 && material == 0));
+                    helmet |= material == 0 && tag == 1;
+                    brow |= material == 7 && tag == 1 && x > 1.10f;
+                    if (tag == -1)
+                    {
+                        visor = true;
+                        shieldLow = std::min(shieldLow, z);
+                        shieldHigh = std::max(shieldHigh, z);
+                    }
+                }
+                else
+                    tagged &= tag == 0;
             }
         CHECK(bounded);
         CHECK(pinned);
         CHECK((grip[0] && grip[1]));
         CHECK((peg[0] && peg[1]));
         CHECK((shoulder[0] && shoulder[1]));
+        CHECK(tagged);
+        CHECK(helmet);
+        CHECK(brow);
         CHECK(visor);
+        CHECK(shieldHigh - shieldLow > .14f);
         CHECK(seam);
         CHECK(fabric);
         // The helmet stays just above the back disc, with room for the

@@ -67,8 +67,12 @@ struct MeshBuffer
     GLsizeiptr indexOffset = 0;
     // Only the bounded driver path retains geometry for sample tests.
     // Vertex data stays on the GPU. Reuse the two scratch arrays per draw.
-    std::vector<Vertex> points;
+    // Projection only reads positions for rigid parts. Keep them contiguous
+    // and fetch pose weights separately when the rider banks.
+    std::vector<gLegacyView::Position> points;
+    std::vector<gLegacyView::Pose> weights;
     std::vector<GLuint> indices, visible;
+    GLsizei visibleCount = 0;
     std::vector<gLegacyView::Pixel> screen;
 
     bool Filter(float lean)
@@ -94,29 +98,9 @@ struct MeshBuffer
                 for (int k = 0; k < 4; ++k)
                     matrix[4 * col + row] += projection[4 * k + row] * model[4 * col + k];
         screen.resize(points.size());
-        for (std::size_t i = 0; i < points.size(); ++i)
-        {
-            Vertex const& v = points[i];
-            Vec p = v.position;
-            if (lean != 0)
-            {
-                // Match the rider vertex shader's roll about the spine.
-                float const s = lean * v.optical[3], c = 1 - .5f * s * s;
-                float const z = p.z - 1.5f;
-                p.z = s * p.y + c * z + 1.5f;
-                p.y = c * p.y - s * z + v.optical[2] * lean;
-            }
-            auto clip = [&](int row)
-            {
-                return matrix[row] * p.x + matrix[row + 4] * p.y + matrix[row + 8] * p.z + matrix[row + 12];
-            };
-            float const w = clip(3);
-            if (!(w > .5f))
-                return false;
-            float const scale = .5f / w;
-            screen[i] = {viewport[2] * (clip(0) * scale + .5f) - .5f,
-                         viewport[3] * (clip(1) * scale + .5f) - .5f};
-        }
+        if (!gLegacyView::Project(points.data(), weights.data(), points.size(), lean,
+                                  matrix, viewport[2], viewport[3], screen.data()))
+            return false;
         int winding = 0;
         if (glIsEnabled(GL_CULL_FACE))
         {
@@ -124,18 +108,8 @@ struct MeshBuffer
             glGetIntegerv(GL_FRONT_FACE, &front);
             winding = front == GL_CW ? -1 : 1;
         }
-        visible.clear();
-        visible.reserve(indices.size());
-        for (std::size_t i = 0; i < indices.size(); i += 3)
-        {
-            GLuint const a = indices[i], b = indices[i + 1], c = indices[i + 2];
-            if (gLegacyView::CanCoverPixel(screen[a], screen[b], screen[c], winding))
-            {
-                visible.push_back(a);
-                visible.push_back(b);
-                visible.push_back(c);
-            }
-        }
+        visibleCount = gLegacyView::FilterTriangles(screen.data(), indices.data(), static_cast<GLsizei>(indices.size()),
+                                                    winding, visible.data());
         return true;
     }
 };
@@ -200,7 +174,14 @@ inline MeshBuffer UploadVertexBuffer(std::vector<Vertex> const& vertices)
             // Small parts rarely save a submission. Keep their static indices.
             if (indices.size() >= 1500 && gLegacyView::BoundedSubmissions())
             {
-                buffer.points = std::move(unique);
+                buffer.points.reserve(unique.size());
+                buffer.weights.reserve(unique.size());
+                for (auto const& v : unique)
+                {
+                    buffer.points.push_back({v.position.x, v.position.y, v.position.z});
+                    buffer.weights.push_back({v.optical[2], v.optical[3]});
+                }
+                buffer.visible.resize(indices.size());
                 buffer.indices = std::move(indices);
             }
             return buffer;
@@ -262,7 +243,7 @@ struct Mesh
                 if (buffer.Filter(riderLean))
                 {
                     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-                    gLegacyView::DrawTriangles(static_cast<GLsizei>(buffer.visible.size()), 0, buffer.visible.data());
+                    gLegacyView::DrawTriangles(buffer.visibleCount, 0, buffer.visible.data());
                 }
                 else
                 {
@@ -1170,13 +1151,13 @@ inline AuthoredCache const& AuthoredGeometry(MeshSize size = MeshSize::Standard)
         if (reduced.loaded)
             return reduced;
     }
-    if (size == MeshSize::Small || size == MeshSize::Distant)
+    if (sr_fastRender == rFastLow || size == MeshSize::Small || size == MeshSize::Distant)
     {
         static AuthoredCache const race("models/lightcycle-race.bin", &cache);
         if (race.loaded)
             return race;
     }
-    else if (size == MeshSize::Sport)
+    else if (size == MeshSize::Sport || sr_renderHeight == 1080 || sr_fastRender == rFastHD)
     {
         static AuthoredCache const sport("models/lightcycle-sport.bin", &cache);
         if (sport.loaded)

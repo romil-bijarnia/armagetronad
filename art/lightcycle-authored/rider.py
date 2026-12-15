@@ -31,7 +31,7 @@ class Rider:
         self.level = LEVELS.index(name)
         self.parts = {SHELL: [], SUIT: [], LIGHT: []}
 
-    def surface(self, p, shift, roll, material, mirror=False, lod=()):
+    def surface(self, p, shift, roll, material, mirror=False, lod=(), helmet=False):
         # The columns wrap around the part. Identical seam positions and
         # weights keep the suit panels together in both directions of lean.
         tangent = np.roll(p, -1, axis=1) - np.roll(p, 1, axis=1)
@@ -40,6 +40,8 @@ class Rider:
         data = np.zeros((rows, columns, 10), dtype='<f4')
         data[:, :, :3] = p
         data[:, :, 3:6] = normal
+        if helmet:
+            data[:, :, 6] = 1  # The shield overrides this tag below.
         # Group 3 uses optical.zw for full-bank lateral travel and the
         # sine of the local roll about the spine. Pinned contacts use zero.
         # The cubic fit can overshoot slightly as it reaches a fixed joint.
@@ -125,7 +127,7 @@ class Rider:
         self.legs()
         self.helmet()
         self.disc()
-        self.joint(.881, .166, 1.570, .060, .154, .108)
+        self.joint(.881, .164, 1.570, .031, .154, .108, helmet=True)
         self.joint(-.207, .544, .739, .042, 0, 0)
         output = {}
         for m, parts in self.parts.items():
@@ -312,42 +314,53 @@ class Rider:
         rows = [
             # Rear X, front X, radius Y, Z at temple, front and rear Z offsets.
             # The underside clears the tank even at full lateral travel.
-            (.803, 1.006, .059, 1.414, -.030, .022),
-            (.773, 1.031, .095, 1.423, -.040, .032),
-            (.757, 1.053, .116, 1.436, -.052, .043),
-            (.747, 1.066, .134, 1.454, -.067, .053),
-            (.741, 1.078, .144, 1.480, -.090, .058),
-            (.737, 1.091, .156, 1.491, -.098, .054),
-            (.734, 1.088, .156, 1.496, -.100, .051),
-            (.727, 1.123, .161, 1.530, -.087, .037),
-            (.722, 1.143, .164, 1.565, -.073, .030),
-            (.720, 1.149, .164, 1.585, -.063, .023),
-            (.720, 1.154, .166, 1.601, -.053, .018),
-            (.720, 1.151, .164, 1.608, -.053, .016),
-            (.720, 1.120, .143, 1.617, -.045, .013),
-            (.725, 1.094, .132, 1.647, -.037, .010),
-            (.734, 1.067, .125, 1.675, -.027, .008),
-            (.753, 1.039, .106, 1.704, -.019, .006),
-            (.789, 1.005, .083, 1.727, -.012, .003),
-            (.849,  .950, .040, 1.744, -.004, .002),
-            (.897,  .901, .002, 1.749,  .000, .000),
+            (.803, 1.006, .068, 1.436, -.021, .019),
+            (.787, 1.047, .095, 1.440, -.025, .033),
+            (.775, 1.082, .117, 1.449, -.032, .047),
+            (.762, 1.106, .134, 1.460, -.038, .057),
+            (.749, 1.118, .146, 1.472, -.043, .066),
+            (.735, 1.122, .153, 1.483, -.046, .071),
+            (.725, 1.120, .157, 1.491, -.046, .073),
+            (.713, 1.133, .162, 1.523, -.039, .063),
+            (.702, 1.137, .165, 1.559, -.033, .041),
+            (.694, 1.135, .166, 1.592, -.028, .020),
+            (.691, 1.130, .166, 1.611, -.025, .010),
+            (.690, 1.129, .165, 1.620, -.025, .007),
+            (.696, 1.123, .163, 1.631, -.023, .001),
+            (.719, 1.111, .156, 1.653, -.020, -.006),
+            (.751, 1.090, .142, 1.683, -.014, -.010),
+            (.783, 1.060, .118, 1.711, -.009, -.009),
+            (.820, 1.023, .087, 1.732, -.004, -.005),
+            (.867,  .974, .047, 1.745, -.001, -.001),
+            (.918,  .922, .002, 1.749,  .000,  .000),
         ]
         u, values = sample(rows, 2 if self.level == 0 else 1)
-        n = (48, 16, 10, 6)[self.level]
+        n = (48, 20, 12, 8)[self.level]
         t = math.tau*np.arange(n)/n
         back, front, radius, height, chin, nape = values.T[:, :, None]
-        x = (front+back)/2 + (front-back)/2*np.cos(t)
+        # Sweep the visor back towards the temple. Keep both corners on
+        # sampled meridians so the glass and opaque shell share an edge.
+        half = (9, 4, 2, 2)[self.level]
+        angle = math.tau*half/n
+        opening = np.deg2rad(np.interp(u, [0, 6, 8, 10, 18], [57, 57, 64, 73, 73]))
+        distance = np.minimum(t, math.tau-t)
+        arc = np.minimum(distance/angle, (math.pi-distance)/(math.pi-angle))
+        t = t + (opening[:, None]-angle)*arc*np.sign(np.sin(t))
+        c = np.cos(t)
+        x = (front+back)/2 + (front-back)/2*c
         y = radius*np.sin(t)
-        z = height + chin*np.maximum(0, np.cos(t)) + nape*np.maximum(0, -np.cos(t))
+        # A smooth blend at the temples avoids a crease in the reflection.
+        z = height + .5*c*((chin-nape) + c*(chin+nape))
         p = np.stack((x, y, z), axis=-1)
         material = np.full((len(u)-1, n), SHELL)
-        shield = np.cos(t+math.pi/n) > .10
+        shield = (np.arange(n) < half) | (np.arange(n) >= n-half)
         material[(u[:-1, None] >= 6) & (u[:-1, None] < 10) & shield] = VISOR
-        # The narrow brow light follows the visor's upper gasket.
+        # Sample the glass and both sides of the narrow brow independently
+        # at every distance. Otherwise the row reduction can lose the trim.
         material[(u[:-1, None] >= 10) & (u[:-1, None] < 11) & shield] = LIGHT
-        self.surface(p, .154, .108, material, lod=(
-            [0, 2, 4, 5, 6, 8, 10, 11, 12, 13, 14, 15, 17, 18],
-            [0, 4, 6, 9, 11, 13, 15, 18], [0, 5, 10, 14, 18]))
+        self.surface(p, .154, .108, material, helmet=True, lod=(
+            [0, 2, 4, 5, 6, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+            [0, 4, 6, 8, 10, 11, 13, 15, 16, 18], [0, 6, 10, 11, 14, 16, 18]))
 
     def disc(self):
         # The carrier and its light ring tilt with the upper spine.
@@ -369,7 +382,7 @@ class Rider:
         self.surface(p, .076, -.036, material, lod=(
             [0, 1, 3, 4, 5, 7, 8, 10, 13], [0, 3, 5, 8, 13], [0, 5, 8]))
 
-    def joint(self, x, y, z, radius, shift, roll):
+    def joint(self, x, y, z, radius, shift, roll, helmet=False):
         # Recessed circular fittings on the helmet and knee guards.
         if self.level > 1:
             return
@@ -382,5 +395,6 @@ class Rider:
         points = np.stack((x + r*np.cos(t), np.broadcast_to(y+h, (len(h), n)),
                            z - r*np.sin(t)), axis=-1)
         material = np.full((len(h)-1, n), SHELL)
-        material[4] = LIGHT
-        self.surface(points, shift, roll, material, True, lod=([0, 3, 5, 7], [], []))
+        if not helmet:
+            material[4] = LIGHT
+        self.surface(points, shift, roll, material, True, lod=([0, 3, 5, 7], [], []), helmet=helmet)

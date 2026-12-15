@@ -52,8 +52,8 @@ class gLightcycleMaterial
     static GLuint Compile(GLenum type, char const* source)
     {
         GLuint shader = glCreateShader(type);
-        char const* sources[] = {gLightColour::ShaderSource(), source};
-        glShaderSource(shader, type == GL_FRAGMENT_SHADER ? 2 : 1,
+        char const* sources[] = {gLightColour::ShaderSource(), sr_fastRender ? "#define RACE_VIEW 1\n" : "", source};
+        glShaderSource(shader, type == GL_FRAGMENT_SHADER ? 3 : 1,
                        type == GL_FRAGMENT_SHADER ? sources : &source, NULL);
         glCompileShader(shader);
         GLint success = GL_FALSE;
@@ -114,7 +114,7 @@ class gLightcycleMaterial
             // here so a rotating rim needs no extra textures or draw calls.
             "    surfaceBase = gl_FrontMaterial.diffuse.rgb;\n"
             "    if (authoredRing.y > 0.0) {\n"
-            "        float finish = opticalData.z;\n"
+            "        float finish = floor(opticalData.z + 0.5);\n"
             "        if (finish == 1.0) {\n"
             "            surfaceBase = vec3(0.036, 0.057, 0.071);\n"
             "            surfaceFinish = vec4(0.36, 0.86, 0.10, 0.0);\n"
@@ -282,7 +282,10 @@ class gLightcycleMaterial
             // The recessed barrel sees mostly the opposite side of the
             // wheel. A broad, occluded sky reflection keeps the satin bore
             // distinct from the polished lip, even when viewed end-on.
-            "    if (authoredRing.y > 0.0 && (opticalData.z == 1.0 || opticalData.z == 5.0)) {\n"
+            // A constant material ID can arrive just above or below the integer
+            // after perspective interpolation. Keep a single finish per face.
+            "    float wheelFinish = floor(opticalData.z + 0.5);\n"
+            "    if (authoredRing.y > 0.0 && (wheelFinish == 1.0 || wheelFinish == 5.0)) {\n"
             "        float depth = smoothstep(0.02, 0.45, abs(localPosition.y));\n"
             "        float sky = max(0.0, dot(n, worldZ));\n"
             "        float brushed = 0.15 + 1.68 * sky * sky + 0.49 * rim;\n"
@@ -307,7 +310,8 @@ class gLightcycleMaterial
             "        body += vec3(0.033, 0.055, 0.082) * rim * (0.46 + skylight);\n"
             "        return body * (1.0 + 0.075 * weave) + neonColour * (0.007 + 0.05 * rim) * (1.0 - skylight);\n"
             "    }\n"
-            "    float visor = riderPart > 1.5 && opticalData.x < -0.5 ? 1.0 : 0.0;\n"
+            "    bool helmet = riderPart > 1.5 && abs(opticalData.x) > 0.5;\n"
+            "    float visor = helmet && opticalData.x < 0.0 ? 1.0 : 0.0;\n"
             "    float roughness = mix(surfaceFinish.x, 0.11, visor);\n"
             "    vec3 f0 = mix(vec3(mix(0.035, 0.022, cloth)), specularColour * 0.92, metal);\n"
             "    if (authoredMode > 0.5) f0 = mix(vec3(0.040), albedo, metal);\n"
@@ -391,6 +395,16 @@ class gLightcycleMaterial
             // glass-coated armour without making the whole suit metallic.
             "    body += albedo * cloth * (rim * grazing) * 0.38;\n"
             "    if (authoredMode < 0.5) body += ringLight(rearLight, n, v) + ringLight(frontLight, n, v) + reactorLight(n, v);\n"
+            // Let the crown pick up the canopy as it banks. The wider,
+            // blue-grey reflection sits behind the sharp edge of the glass.
+            "    if (helmet) {\n"
+            "        float crown = lightStrip(ray.z - 0.74 + 0.08 * ray.y, 0.132);\n"
+            "        float trim = lightStrip(ray.z - 0.70 + 0.08 * ray.y, 0.026);\n"
+            "        float rimLight = lightStrip(ray.z + 0.07, 0.055);\n"
+            "        float bank = smoothstep(0.06, 0.65, abs(ray.x + 0.44 * ray.y));\n"
+            "        body += vec3(0.16, 0.25, 0.33) * (bank * (crown + 1.3 * trim) + 0.64 * rimLight);\n"
+            "        body += vec3(0.04, 0.12, 0.16) * (rim + visor * (0.26 + 0.48 * sky));\n"
+            "    }\n"
             "    float cavity = wheel * (1.0 - smoothstep(0.47, 0.53, radial)) * (1.0 - smoothstep(0.06, 0.43, abs(localPosition.y)));\n"
             "    body *= 1.0 - cavity * metal * 0.80;\n"
             "    return min(body, vec3(0.94));\n"
@@ -420,7 +434,22 @@ class gLightcycleMaterial
             // Lighting is evaluated in linear intensity; the compatibility
             // framebuffer expects display RGB. Encode the opaque material once
             // so dark paint retains its shape. Inlay colours are already display RGB.
+            // At racing resolution, fold the stadium lights into one broad
+            // reflection. Retain the same trim, brake, assembly and mask code.
+            "#ifdef RACE_VIEW\n"
+            "        vec3 n = normalize(viewNormal);\n"
+            "        vec3 v = normalize(-viewPosition);\n"
+            "        float rim = 1.0 - abs(dot(n, v));\n"
+            "        float z = dot(reflect(-v, n), worldZ);\n"
+            "        float strip = 1.0 - smoothstep(0.0, 0.20, abs(z - 0.22));\n"
+            "        float sky = 0.15 + 0.30 * max(z, 0.0);\n"
+            "        float stripEdge = lightStrip(z - 0.69, 0.028 + 0.08 * surfaceFinish.x);\n"
+            "        body = surfaceBase * 1.45 + vec3(0.21, 0.35, 0.46) *\n"
+            "               (sky + 0.52 * strip + rim * rim) * (1.0 - 0.47 * surfaceFinish.w);\n"
+            "        body += vec3(0.66, 0.76, 0.84) * stripEdge * max(surfaceFinish.y, surfaceFinish.z);\n"
+            "#else\n"
             "        body = displayColour(surfaceColour(wheel, radial));\n"
+            "#endif\n"
             // Black paint may reflect the arena, but its highlights must not
             // become a second luminous skin in the scene's bloom extraction.
             "        if (authoredMode > 0.5) {\n"
@@ -447,7 +476,7 @@ class gLightcycleMaterial
             // fixed as the wheel turns. The paired channels narrow at the seat.
             // The light channels follow the exterior only. Projecting them
             // through the wheel also painted a false ring inside the bore.
-            "        if (riderPart < 0.5 && (authoredRing.y <= 0.0 || opticalData.z >= 3.0 && opticalData.z <= 4.0)) {\n"
+            "        if (riderPart < 0.5 && (authoredRing.y <= 0.0 || opticalData.z > 2.5 && opticalData.z < 4.5)) {\n"
             "            float side = abs(localPosition.y);\n"
             "            float taper = smoothstep(0.76, 1.37, modelHeight);\n"
             "            float channel = side - mix(0.314, 0.164, taper);\n"
@@ -466,19 +495,33 @@ class gLightcycleMaterial
             "            float width = max(fwidth(offset), 0.00001);\n"
             "            float band = authoredRing.y;\n"
             "            float lens = inlayCoverage(offset, band, width);\n"
-            "            float core = inlayCoverage(offset, min(0.029, band * 0.46), width);\n"
+            "            float core = inlayCoverage(offset, min(0.029, band * 0.64), width);\n"
             "            float rim = 1.0 - smoothstep(band, 1.7 * band, abs(offset));\n"
             "            coverage = mix(coverage, lens, outside * rim * min(1.0, band / width));\n"
             "            heat = max(heat, core * outside);\n"
-            "            halo = max(halo, lightStrip(offset, 0.073) * outside);\n"
+            "            halo = max(halo, lightStrip(offset, 0.089) * outside);\n"
+            "        }\n"
+            // At oblique angles the housing hides the recessed light faces.
+            // Carry the three apertures onto the cover, following its slope.
+            "        if (riderPart < 0.5 && authoredRing.y <= 0.0) {\n"
+            "            vec2 slot = localPosition.xz - vec2(0.26, 0.72);\n"
+            "            slot.y += 0.13 * slot.x;\n"
+            "            float row = min(abs(slot.y), abs(abs(slot.y) - 0.082));\n"
+            "            float aperture = inlayCoverage(row, 0.025, fwidth(slot.y));\n"
+            "            vec2 d = slot / vec2(0.316, 0.147);\n"
+            "            float recess = 1.0 - smoothstep(0.29, 0.34, abs(localPosition.y));\n"
+            "            float lamp = recess * (1.0 - smoothstep(0.56, 1.05, length(d * d)));\n"
+            "            coverage = max(coverage, lamp * aperture);\n"
+            "            heat = max(heat, lamp * coverage);\n"
+            "            halo = max(halo, 0.72 * lamp);\n"
             "        }\n"
             // The baked distance follows the mesh through the shoulder roll.
             // It lights the fabric beside the piping, including in the glass.
             "        if (riderPart > 1.5) {\n"
             "            float edge = opticalData.y / clamp(fwidth(opticalData.y), 0.00001, 0.05);\n"
             "            coverage = max(coverage, 0.66 * max(0.0, 1.0 - 1.58 * edge));\n"
-            "            halo = lightStrip(opticalData.y, 0.028);\n"
-            "            heat = 0.68 + 0.26 * max(0.0, dot(normalize(viewNormal), worldZ));\n"
+            "            halo = lightStrip(opticalData.y, 0.038);\n"
+            "            heat = 0.79 + 0.16 * max(0.0, dot(normalize(viewNormal), worldZ));\n"
             "        }\n"
             "        body += neonColour * (0.23 + 0.07 * driveEnergy) * halo;\n"
             "        float cool = smoothstep(0.12, 0.80, neonColour.b - neonColour.r);\n"
@@ -486,7 +529,7 @@ class gLightcycleMaterial
             "        float glint = smoothstep(0.32, 0.92, heat);\n"
             // Let the centre of a resolved lens approach white. The outer
             // strip and the light scattered on the paint retain team hue.
-            "        emission = mix(hot, vec3(1.0), (0.65 + 0.15 * cool) * glint) * coverage;\n"
+            "        emission = mix(hot, vec3(1.0), (0.76 + 0.13 * cool) * glint) * coverage;\n"
             // Two fixed lenses on the nose. Rotating tyre inlays always
             // retain their team colour, even when passing behind a lens.
             "        if (riderPart < 0.5 && authoredRing.y <= 0.0 && modelX > 1.91) {\n"
