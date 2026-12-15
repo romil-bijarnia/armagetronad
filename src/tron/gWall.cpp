@@ -1104,7 +1104,7 @@ void gNetPlayerWall::RenderList(bool list, gWallRenderMode renderMode ){
                     REAL fraction = (cut / SEGLEN - ta) / (te - ta);
                     eCoord join = p1 + (p2 - p1) * fraction;
                     if (fraction > 0)
-                        RenderNormal(p1, join, ta, cut / SEGLEN, r, g, b, a, renderMode);
+                        RenderNormal(p1, join, ta, cut / SEGLEN, r, g, b, a, renderMode, true);
                     cycle_->UpdateRenderPose();
                     eCoord forward(std::cos(cycle_->renderMotion_.Yaw()), std::sin(cycle_->renderMotion_.Yaw()));
                     eCoord emitter = cycle_->PredictPosition() - forward * rear +
@@ -1180,13 +1180,13 @@ void gNetPlayerWall::RenderList(bool list, gWallRenderMode renderMode ){
     }
 }
 
-inline bool upperlinecolor(REAL r, REAL g, REAL b, REAL a, REAL height = 1)
+inline bool upperlinecolor(REAL r, REAL g, REAL b, REAL a, REAL height, REAL along)
 {
     if (sg_blacklightVisuals && !sg_MoviePack())
     {
-        // Off/low-detail texture settings still retain coloured energy edges.
+        // Match the membrane's distance along the wall for rear tyre clipping.
         if (gLightwallMaterial::IsActive())
-            glTexCoord4f(0, 0, -1, height);
+            glTexCoord4f(along, 0, -1, height);
         else
             glTexCoord3f(0, 0, -1);
         // Emissive filaments keep the player's hue, including saturated red.
@@ -1228,20 +1228,34 @@ static const bool sg_renderBulkLines = true;
 static const bool sg_renderBulkQuads = true;
 #endif
 
-// Local colour reflected onto the glass beside the lower filament. The constant
-// white edge texel reuses the energy material without a texture/state switch inside
-// cached wall lists. Six narrow, fading quads cost twelve triangles per segment.
+// Match the pool of light at the handoff from the wheel to settled wall.
+static constexpr REAL sg_spillOffsets[] = {0, .16f, .61f, 1.85f};
+static constexpr REAL sg_spillFade[] = {1, .41f, .095f, 0};
+static constexpr REAL sg_spillStrength = .36f;
+
+// Extend the upper filament into a feathered halo. The geometry has no
+// collision or depth role and shares the fitted top edge around corners.
+static void sg_TrailHaloVertex(REAL x, REAL y, REAL height, REAL v)
+{
+    glTexCoord4f(0, v, -4, height);
+    glVertex3f(x, y, height * (1 + .26f * v));
+}
+
+static void sg_TrailImageVertex(REAL x, REAL y, REAL u, REAL v, REAL depth)
+{
+    glTexCoord4f(u, v, -3, depth);
+    glVertex3f(x, y, (v - 1) * depth);
+}
+
 static void sg_TrailFloorSpill(eCoord const& p1, eCoord const& p2,
-                               REAL r, REAL g, REAL b, REAL alpha1, REAL alpha2, REAL height)
+                               REAL r, REAL g, REAL b, REAL alpha1, REAL alpha2, REAL height, REAL ta, REAL te,
+                               bool roundStart = false, bool roundEnd = false)
 {
     eCoord delta = p2 - p1;
     REAL length = delta.Norm();
     if (length < .00001f || height <= 0)
         return;
     eCoord normal(-delta.y / length, delta.x / length);
-    REAL offsets[] = {0, .06f, .20f, .45f};
-    REAL fade[] = {1, .40f, .08f, 0};
-    REAL strength = .07f;
     bool const premultiplied = gLightwallMaterial::IsActive();
     if (!premultiplied)
     {
@@ -1251,40 +1265,88 @@ static void sg_TrailFloorSpill(eCoord const& p1, eCoord const& p2,
         glBlendFunc(GL_SRC_ALPHA, GL_ONE);
     }
     BeginQuads();
+    if (premultiplied)
+    {
+        // Round the footprint at physical ends and taper into the tyre's
+        // light pool. Internal splits along a straight trail must stay flush.
+        REAL const radius = height * sg_spillOffsets[3];
+        REAL const halfLength = .5f * length / radius;
+        eCoord const extension = delta * (radius / length);
+        auto spill = [&](bool end, int side)
+        {
+            REAL const cap = (end ? roundEnd : roundStart) ? 1.f : 0.f;
+            REAL const sign = end ? 1.f : -1.f;
+            eCoord const point = (end ? p2 : p1) + extension * (sign * cap) + normal * (side * radius);
+            glColor4f(r, g, b, (end ? alpha2 : alpha1) * sg_spillStrength);
+            glTexCoord4f(sign * (halfLength + cap), side, -5, halfLength);
+            glVertex3f(point.x, point.y, .006f);
+        };
+        spill(false, -1);
+        spill(true, -1);
+        spill(true, 1);
+        spill(false, 1);
+
+        // A fading virtual image of the sheet gives the floor a coloured
+        // reflection even when the expensive mirrored scene is switched off.
+        REAL const depth = height * sg_LightcycleScale() * gLightcycleModel::ModelWheelRadius(0);
+        glColor4f(r, g, b, alpha1);
+        sg_TrailImageVertex(p1.x, p1.y, ta, 1, depth);
+        glColor4f(r, g, b, alpha2);
+        sg_TrailImageVertex(p2.x, p2.y, te, 1, depth);
+        sg_TrailImageVertex(p2.x, p2.y, te, 0, depth);
+        glColor4f(r, g, b, alpha1);
+        sg_TrailImageVertex(p1.x, p1.y, ta, 0, depth);
+        return;
+    }
     for (int side = -1; side <= 1; side += 2)
         for (int band = 0; band < 3; ++band)
         {
-            eCoord inner = normal * (side * offsets[band] * height);
-            eCoord outer = normal * (side * offsets[band + 1] * height);
-            // A stable white edge texel supplies spill, never animated caustics.
-            if (premultiplied)
-                glTexCoord4f(.5f, 0, -2, height);
-            else
-                glTexCoord3f(.5f, 0, -2);
-            glColor4f(r, g, b, alpha1 * strength * fade[band]);
+            eCoord inner = normal * (side * sg_spillOffsets[band] * height);
+            eCoord outer = normal * (side * sg_spillOffsets[band + 1] * height);
+            // The fixed-function fallback samples the white edge of the texture.
+            glTexCoord3f(.5f, 0, -2);
+            glColor4f(r, g, b, alpha1 * sg_spillStrength * sg_spillFade[band]);
             glVertex3f(p1.x + inner.x, p1.y + inner.y, .006f);
-            glColor4f(r, g, b, alpha2 * strength * fade[band]);
+            glColor4f(r, g, b, alpha2 * sg_spillStrength * sg_spillFade[band]);
             glVertex3f(p2.x + inner.x, p2.y + inner.y, .006f);
-            glColor4f(r, g, b, alpha2 * strength * fade[band + 1]);
+            glColor4f(r, g, b, alpha2 * sg_spillStrength * sg_spillFade[band + 1]);
             glVertex3f(p2.x + outer.x, p2.y + outer.y, .006f);
-            glColor4f(r, g, b, alpha1 * strength * fade[band + 1]);
+            glColor4f(r, g, b, alpha1 * sg_spillStrength * sg_spillFade[band + 1]);
             glVertex3f(p1.x + outer.x, p1.y + outer.y, .006f);
         }
-    if (!premultiplied)
-    {
-        RenderEnd();
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    }
+    RenderEnd();
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
 static void sg_AttachmentFloorSpill(gLightwallAttachment::Curve const& curve,
-                                    REAL r, REAL g, REAL b, REAL alpha, REAL height)
+                                    REAL r, REAL g, REAL b, REAL alpha, REAL height, REAL ta, REAL te)
 {
     bool const premultiplied = gLightwallMaterial::IsActive();
     RenderEnd();
     if (!premultiplied)
         glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-    REAL const offsets[] = {0, .06f, .20f, .45f}, fade[] = {1, .40f, .08f, 0};
+    else
+    {
+        // Continue the straight wall's reflection around the bend and fade it
+        // into the tyre light. Follow the lowest row of the fitted sheet.
+        REAL const depth = height * sg_LightcycleScale() * gLightcycleModel::ModelWheelRadius(0);
+        BeginQuadStrip();
+        for (int i = 0; i <= 18; ++i)
+        {
+            REAL const t = i / 18.f;
+            auto const point = curve.Sample(t);
+            glColor4f(r, g, b, alpha * (1 - t * t));
+            REAL const u = ta + (te - ta) * t;
+            sg_TrailImageVertex(point.x, point.y, u, 1, depth);
+            sg_TrailImageVertex(point.x, point.y, u, 0, depth);
+        }
+        RenderEnd();
+
+        // The rounded footprint of the approaching wall and the tyre
+        // pools already meet here. Another wide strip around this very
+        // short bend folds over itself and leaves triangular bright fans.
+        return;
+    }
     // Shared edge vertices form a single continuous light footprint. Separate
     // per-segment rectangles overlapped into a bright fan during sharp turns.
     for (int side = -1; side <= 1; side += 2)
@@ -1303,24 +1365,20 @@ static void sg_AttachmentFloorSpill(gLightwallAttachment::Curve const& curve,
                 }
                 eCoord normal(-tangent.y / length, tangent.x / length);
                 REAL width = height * curve.SpillWidth(t);
-                if (premultiplied)
-                    glTexCoord4f(.5f, 0, -2, height);
-                else
-                    glTexCoord3f(.5f, 0, -2);
+                glTexCoord3f(.5f, 0, -2);
                 for (int edge = band; edge <= band + 1; ++edge)
                 {
-                    REAL offset = side * offsets[edge] * width;
-                    glColor4f(r, g, b, alpha * (1 - .18f * t * t) * .07f * fade[edge]);
+                    REAL offset = side * sg_spillOffsets[edge] * width;
+                    glColor4f(r, g, b, alpha * (1 - .8f * t * t) * sg_spillStrength * sg_spillFade[edge]);
                     glVertex3f(point.x + normal.x * offset, point.y + normal.y * offset, .006f);
                 }
             }
             RenderEnd();
         }
-    if (!premultiplied)
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
-void gNetPlayerWall::RenderNormal(const eCoord &p1,const eCoord &p2,REAL ta,REAL te,REAL r,REAL g,REAL b,REAL a, gWallRenderMode mode ){
+void gNetPlayerWall::RenderNormal(const eCoord &p1,const eCoord &p2,REAL ta,REAL te,REAL r,REAL g,REAL b,REAL a, gWallRenderMode mode, bool tyreJoin ){
     bool const energy = sg_blacklightVisuals && !sg_MoviePack();
     REAL hfrac=1;
 
@@ -1359,14 +1417,16 @@ void gNetPlayerWall::RenderNormal(const eCoord &p1,const eCoord &p2,REAL ta,REAL
 
             BeginLines();
 
-            upperlinecolor(r, g, b, a, h * hfrac);
+            upperlinecolor(r, g, b, a, h * hfrac, ta);
             glVertex3f(p1.x,p1.y,h*hfrac);
-            upperlinecolor(r, g, b, a, h * hfrac);
+            upperlinecolor(r, g, b, a, h * hfrac, te);
             glVertex3f(p2.x,p2.y,h*hfrac);
             if (energy)
             {
-                upperlinecolor(r, g, b, a * .82f, h * hfrac);
+                REAL const lowerAlpha = gLightwallMaterial::IsActive() ? a : .82f * a;
+                upperlinecolor(r, g, b, lowerAlpha, h * hfrac, ta);
                 glVertex3f(p1.x, p1.y, .012f * hfrac);
+                upperlinecolor(r, g, b, lowerAlpha, h * hfrac, te);
                 glVertex3f(p2.x, p2.y, .012f * hfrac);
             }
         }
@@ -1384,6 +1444,12 @@ void gNetPlayerWall::RenderNormal(const eCoord &p1,const eCoord &p2,REAL ta,REAL
 #endif
         if ( mode & gWallRenderMode_Quads && sg_renderBulkQuads )
         {
+            // Light the floor first. If the straight section adds its
+            // spill after its membrane, only the fitted section attenuates
+            // that light and a dark vertical seam appears at their join.
+            if (energy)
+                sg_TrailFloorSpill(p1, p2, r, g, b, a, a, hfrac, ta, te,
+                                   ta * SEGLEN <= dbegin + .001f, tyreJoin || te * SEGLEN >= EndPos() - .001f);
             BeginQuads();
             REAL panelAlpha = energy ? a : 1;
             if (energy && rTextureGroups::TextureMode[rTextureGroups::TEX_WALL] <= 0)
@@ -1416,8 +1482,13 @@ void gNetPlayerWall::RenderNormal(const eCoord &p1,const eCoord &p2,REAL ta,REAL
             else
                 glTexCoord2f(te, hfrac);
             glVertex3f(p2.x,p2.y,extrarise);
-            if (energy)
-                sg_TrailFloorSpill(p1, p2, r, g, b, a, a, hfrac);
+            if (energy && gLightwallMaterial::IsActive())
+            {
+                sg_TrailHaloVertex(p1.x, p1.y, h * hfrac, 0);
+                sg_TrailHaloVertex(p1.x, p1.y, h * hfrac, 1);
+                sg_TrailHaloVertex(p2.x, p2.y, h * hfrac, 1);
+                sg_TrailHaloVertex(p2.x, p2.y, h * hfrac, 0);
+            }
         }
     }
 }
@@ -1608,26 +1679,27 @@ void gNetPlayerWall::RenderBegin(const eCoord& p1, const eCoord& pp2, REAL ta, R
         //REAL H=h*hfrac;
             BeginLineStrip();
             
-            // upperlinecolor(r,g,b,a);//a*afunc(rat));
-
             for (int i=0;i<=segs;i++){
                 REAL frag=i*seginv;
                 REAL rat=ra+frag*(re-ra);
                 REAL H = heightAt(i);
                 auto point = vertexAt(i, 1);
-                upperlinecolor(r, g, b, a * (energy ? .82f + .18f * afunc(rat) : afunc(rat)), H);
+                upperlinecolor(r, g, b, a * (energy ? .82f + .18f * afunc(rat) : afunc(rat)),
+                               H, ta + (te - ta) * frag);
                 glVertex3f(point.x, point.y, point.z);
             }
             if (energy)
             {
                 RenderEnd();
                 BeginLineStrip();
+                REAL const lowerAlpha = gLightwallMaterial::IsActive() ? a : .82f * a;
                 for (int i = 0; i <= segs; ++i)
                 {
                     REAL frag = i * seginv;
                     REAL rat = ra + frag * (re - ra);
                     auto point = vertexAt(i, 0);
-                    upperlinecolor(r, g, b, a * .82f * (.82f + .18f * afunc(rat)), heightAt(i));
+                    upperlinecolor(r, g, b, lowerAlpha * (.82f + .18f * afunc(rat)),
+                                   heightAt(i), ta + (te - ta) * frag);
                     glVertex3f(point.x, point.y, .012f * hfrac);
                 }
             }
@@ -1676,10 +1748,23 @@ void gNetPlayerWall::RenderBegin(const eCoord& p1, const eCoord& pp2, REAL ta, R
             }
             RenderEnd();
         }
+        if (energy && gLightwallMaterial::IsActive())
+        {
+            BeginQuadStrip();
+            for (int i = 0; i <= segs; ++i)
+            {
+                REAL const t = i * seginv;
+                auto const point = vertexAt(i, 1);
+                glColor4f(r, g, b, a * (1 - t * t));
+                sg_TrailHaloVertex(point.x, point.y, point.z, 0);
+                sg_TrailHaloVertex(point.x, point.y, point.z, 1);
+            }
+            RenderEnd();
+        }
     }
 
     if (attachment && hfrac > 0 && (mode & gWallRenderMode_Quads) && sg_renderBeginQuads)
-        sg_AttachmentFloorSpill(fittedProfile ? fittedRows[0] : *attachment, r, g, b, a * .25f, hfrac);
+        sg_AttachmentFloorSpill(fittedProfile ? fittedRows[0] : *attachment, r, g, b, a, hfrac, ta, te);
     else if (energy && hfrac > 0 && (mode & gWallRenderMode_Quads) && sg_renderBeginQuads)
     {
         RenderEnd();
@@ -1692,7 +1777,8 @@ void gNetPlayerWall::RenderBegin(const eCoord& p1, const eCoord& pp2, REAL ta, R
             eCoord point = pointAt(frag);
             REAL alpha = a * (.82f + .18f * afunc(rat));
             if (i > 0)
-                sg_TrailFloorSpill(previous, point, r, g, b, previousAlpha, alpha, hfrac);
+                sg_TrailFloorSpill(previous, point, r, g, b, previousAlpha, alpha, hfrac,
+                                   ta + (te - ta) * (i - 1) * seginv, ta + (te - ta) * frag);
             previous = point;
             previousAlpha = alpha;
         }

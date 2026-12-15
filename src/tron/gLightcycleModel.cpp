@@ -10,6 +10,7 @@
 #include <vector>
 #include <fstream>
 #include "gLightcycleAsset.h"
+#include "gLegacyView.h"
 #include "gLightcycleProfile.h"
 #include "rTexture.h"
 #include "rScreen.h"
@@ -60,13 +61,91 @@ struct Vertex
 
 #ifdef HAVE_GLEW
 struct Mesh;
+struct MeshBuffer
+{
+    GLuint id = 0;
+    GLsizeiptr indexOffset = 0;
+    // Only the bounded driver path retains geometry for sample tests.
+    // Vertex data stays on the GPU. Reuse the two scratch arrays per draw.
+    std::vector<Vertex> points;
+    std::vector<GLuint> indices, visible;
+    std::vector<gLegacyView::Pixel> screen;
+
+    bool Filter(float lean)
+    {
+        if (indices.empty() || !gLegacyView::BoundedSubmissions())
+            return false;
+        GLint samples = 0, viewport[4];
+        glGetIntegerv(GL_SAMPLES, &samples);
+        glGetIntegerv(GL_VIEWPORT, viewport);
+        if (samples || viewport[2] > 8192 || viewport[3] > 8192)
+            return false;
+
+        // Read the transform after the wheel's axle rotation. Integer
+        // viewport offsets preserve the pixel-centre grid in split screen.
+        GLfloat model[16], projection[16];
+        glGetFloatv(GL_MODELVIEW_MATRIX, model);
+        glGetFloatv(GL_PROJECTION_MATRIX, projection);
+        if (projection[11] != -1 || model[14] >= -2)
+            return false;
+        GLfloat matrix[16] = {};
+        for (int col = 0; col < 4; ++col)
+            for (int row : {0, 1, 3})
+                for (int k = 0; k < 4; ++k)
+                    matrix[4 * col + row] += projection[4 * k + row] * model[4 * col + k];
+        screen.resize(points.size());
+        for (std::size_t i = 0; i < points.size(); ++i)
+        {
+            Vertex const& v = points[i];
+            Vec p = v.position;
+            if (lean != 0)
+            {
+                // Match the rider vertex shader's roll about the spine.
+                float const s = lean * v.optical[3], c = 1 - .5f * s * s;
+                float const z = p.z - 1.5f;
+                p.z = s * p.y + c * z + 1.5f;
+                p.y = c * p.y - s * z + v.optical[2] * lean;
+            }
+            auto clip = [&](int row)
+            {
+                return matrix[row] * p.x + matrix[row + 4] * p.y + matrix[row + 8] * p.z + matrix[row + 12];
+            };
+            float const w = clip(3);
+            if (!(w > .5f))
+                return false;
+            float const scale = .5f / w;
+            screen[i] = {viewport[2] * (clip(0) * scale + .5f) - .5f,
+                         viewport[3] * (clip(1) * scale + .5f) - .5f};
+        }
+        int winding = 0;
+        if (glIsEnabled(GL_CULL_FACE))
+        {
+            GLint front;
+            glGetIntegerv(GL_FRONT_FACE, &front);
+            winding = front == GL_CW ? -1 : 1;
+        }
+        visible.clear();
+        visible.reserve(indices.size());
+        for (std::size_t i = 0; i < indices.size(); i += 3)
+        {
+            GLuint const a = indices[i], b = indices[i + 1], c = indices[i + 2];
+            if (gLegacyView::CanCoverPixel(screen[a], screen[b], screen[c], winding))
+            {
+                visible.push_back(a);
+                visible.push_back(b);
+                visible.push_back(c);
+            }
+        }
+        return true;
+    }
+};
 inline void ReleaseVertexBuffers();
 
 // A zero entry records a failed allocation so an old/low-memory driver is not
 // asked to upload the same mesh every frame. Reset the cache with the GL context.
-inline std::map<Mesh const*, GLuint>& VertexBuffers()
+inline std::map<Mesh const*, MeshBuffer>& VertexBuffers()
 {
-    static std::map<Mesh const*, GLuint> buffers;
+    static std::map<Mesh const*, MeshBuffer> buffers;
     static rCallbackBeforeScreenModeChange cleanup(&ReleaseVertexBuffers);
     (void)cleanup;
     return buffers;
@@ -74,35 +153,66 @@ inline std::map<Mesh const*, GLuint>& VertexBuffers()
 
 inline void ReleaseVertexBuffers()
 {
-    std::map<Mesh const*, GLuint>& buffers = VertexBuffers();
+    std::map<Mesh const*, MeshBuffer>& buffers = VertexBuffers();
     if (GLEW_VERSION_1_5)
         for (auto const& entry : buffers)
-            if (entry.second)
-                glDeleteBuffers(1, &entry.second);
+            if (entry.second.id)
+                glDeleteBuffers(1, &entry.second.id);
     buffers.clear();
 }
 
-inline GLuint UploadVertexBuffer(std::vector<Vertex> const& vertices)
+inline MeshBuffer UploadVertexBuffer(std::vector<Vertex> const& vertices)
 {
-    GLuint buffer = 0;
-    glGenBuffers(1, &buffer);
-    if (buffer)
+    // Preserve hard edges and UV seams. Only corners with identical position,
+    // normal and optical attributes can share a vertex. Keep the source arrays
+    // unchanged for compatibility rendering and context recreation.
+    std::map<std::array<float, 10>, GLuint> lookup;
+    std::vector<Vertex> unique;
+    std::vector<GLuint> indices;
+    indices.reserve(vertices.size());
+    for (auto const& v : vertices)
     {
-        glBindBuffer(GL_ARRAY_BUFFER, buffer);
-        GLsizeiptr bytes = static_cast<GLsizeiptr>(vertices.size() * sizeof(Vertex));
-        glBufferData(GL_ARRAY_BUFFER, bytes, vertices.data(), GL_STATIC_DRAW);
+        std::array<float, 10> key = {{v.position.x, v.position.y, v.position.z,
+                                      v.normal.x, v.normal.y, v.normal.z,
+                                      v.optical[0], v.optical[1], v.optical[2], v.optical[3]}};
+        auto result = lookup.emplace(key, static_cast<GLuint>(unique.size()));
+        if (result.second)
+            unique.push_back(v);
+        indices.push_back(result.first->second);
+    }
+
+    // Store indices directly after the vertex data in the same static buffer.
+    MeshBuffer buffer;
+    glGenBuffers(1, &buffer.id);
+    if (buffer.id)
+    {
+        glBindBuffer(GL_ARRAY_BUFFER, buffer.id);
+        buffer.indexOffset = static_cast<GLsizeiptr>(unique.size() * sizeof(Vertex));
+        GLsizeiptr indexBytes = static_cast<GLsizeiptr>(indices.size() * sizeof(GLuint));
+        GLsizeiptr bytes = buffer.indexOffset + indexBytes;
+        glBufferData(GL_ARRAY_BUFFER, bytes, nullptr, GL_STATIC_DRAW);
         GLint allocated = 0;
         glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_SIZE, &allocated);
         if (allocated == bytes)
+        {
+            glBufferSubData(GL_ARRAY_BUFFER, 0, buffer.indexOffset, unique.data());
+            glBufferSubData(GL_ARRAY_BUFFER, buffer.indexOffset, indexBytes, indices.data());
+            // Small parts rarely save a submission. Keep their static indices.
+            if (indices.size() >= 1500 && gLegacyView::BoundedSubmissions())
+            {
+                buffer.points = std::move(unique);
+                buffer.indices = std::move(indices);
+            }
             return buffer;
-        glDeleteBuffers(1, &buffer);
+        }
+        glDeleteBuffers(1, &buffer.id);
     }
     // Allocation errors belong to this optional path. Leave a clean client-array
     // fallback rather than letting an out-of-memory flag disable a later effect.
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     while (glGetError() != GL_NO_ERROR)
         ;
-    return 0;
+    return {};
 }
 #endif
 
@@ -128,24 +238,37 @@ struct Mesh
         Triangle(a, c, d);
     }
 
-    void Draw() const
+    void Draw(float riderLean = 0) const
     {
+#ifndef HAVE_GLEW
+        (void)riderLean;
+#endif
         if (vertices.empty())
             return;
 #ifdef HAVE_GLEW
         if (GLEW_VERSION_1_5)
         {
-            std::map<Mesh const*, GLuint>& buffers = VertexBuffers();
+            std::map<Mesh const*, MeshBuffer>& buffers = VertexBuffers();
             auto entry = buffers.find(this);
             if (entry == buffers.end())
                 entry = buffers.emplace(this, UploadVertexBuffer(vertices)).first;
-            glBindBuffer(GL_ARRAY_BUFFER, entry->second);
-            if (entry->second)
+            auto& buffer = entry->second;
+            glBindBuffer(GL_ARRAY_BUFFER, buffer.id);
+            if (buffer.id)
             {
                 glVertexPointer(3, GL_FLOAT, sizeof(Vertex), reinterpret_cast<void const*>(offsetof(Vertex, position)));
                 glNormalPointer(GL_FLOAT, sizeof(Vertex), reinterpret_cast<void const*>(offsetof(Vertex, normal)));
                 glTexCoordPointer(4, GL_FLOAT, sizeof(Vertex), reinterpret_cast<void const*>(offsetof(Vertex, optical)));
-                glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size()));
+                if (buffer.Filter(riderLean))
+                {
+                    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+                    gLegacyView::DrawTriangles(static_cast<GLsizei>(buffer.visible.size()), 0, buffer.visible.data());
+                }
+                else
+                {
+                    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffer.id);
+                    gLegacyView::DrawTriangles(static_cast<GLsizei>(vertices.size()), buffer.indexOffset);
+                }
                 return;
             }
         }
@@ -154,7 +277,7 @@ struct Mesh
         glVertexPointer(3, GL_FLOAT, sizeof(Vertex), first + offsetof(Vertex, position));
         glNormalPointer(GL_FLOAT, sizeof(Vertex), first + offsetof(Vertex, normal));
         glTexCoordPointer(4, GL_FLOAT, sizeof(Vertex), first + offsetof(Vertex, optical));
-        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices.size()));
+        gLegacyView::DrawTriangles(static_cast<GLsizei>(vertices.size()));
     }
 };
 
@@ -814,19 +937,23 @@ inline void SetMaterial(Material material, float r, float g, float b)
     switch (material)
     {
     case Shell:
-        finish[0] = .38f;
-        finish[2] = .06f;
+        // Polished black alloy under a thin, smoother clear coat.
+        finish[0] = .165f;
+        finish[1] = .96f;
+        finish[2] = .48f;
         break;
     case Armour:
-        finish[0] = .58f;
-        finish[2] = .04f;
+        finish[0] = .46f;
+        finish[2] = .44f;
         break;
     case Metal:
-        finish[0] = .42f;
-        finish[1] = .70f;
+        finish[0] = .36f;
+        finish[1] = .86f;
+        finish[2] = .10f;
         break;
     case Rubber:
-        finish[0] = .78f;
+        finish[0] = .51f;
+        finish[1] = .07f;
         break;
     case Recess:
         finish[0] = .86f;
@@ -865,9 +992,9 @@ inline void SetMaterial(Material material, float r, float g, float b)
         switch (material)
         {
         case Shell:
-            base = Vec(.0025f, .0035f, .005f);
-            highlight = Vec(.15f, .15f, .15f);
-            shine = 80;
+            base = Vec(.039f, .055f, .072f);
+            highlight = Vec(.58f, .68f, .75f);
+            shine = 115;
             break;
         case Armour:
             base = Vec(.002f, .003f, .004f);
@@ -875,12 +1002,12 @@ inline void SetMaterial(Material material, float r, float g, float b)
             shine = 48;
             break;
         case Metal:
-            base = Vec(.006f, .009f, .012f);
-            highlight = Vec(.06f, .08f, .10f);
+            base = Vec(.022f, .032f, .045f);
+            highlight = Vec(.16f, .21f, .27f);
             shine = 60;
             break;
         case Rubber:
-            base = Vec(.016f, .019f, .024f);
+            base = Vec(.004f, .006f, .009f);
             highlight = Vec(.21f, .25f, .30f);
             shine = 31;
             break;
@@ -890,8 +1017,8 @@ inline void SetMaterial(Material material, float r, float g, float b)
             shine = 24;
             break;
         case Suit:
-            base = Vec(.002f, .003f, .004f);
-            highlight = Vec(.12f, .12f, .12f);
+            base = Vec(.011f, .017f, .025f);
+            highlight = Vec(.12f, .17f, .24f);
             shine = 48;
             break;
         case Visor:
@@ -912,8 +1039,7 @@ inline void SetMaterial(Material material, float r, float g, float b)
         ambient[2] = base.z * .48f;
         // Small reflected neon contributions separate the black shell from the
         // suit and light the recessed metal barrels without bleaching the hue.
-        float bounce = material == Metal ? .055f : material == Shell ? .018f
-                                                                     : .006f;
+        float bounce = material == Metal ? .015f : material == Shell ? .006f : .003f;
         ambient[0] += r * bounce;
         ambient[1] += g * bounce;
         ambient[2] += b * bounce;
@@ -951,16 +1077,55 @@ struct AuthoredCache
     std::array<Parts, 4> groups;
     std::array<std::array<float, 3>, 2> centres;
     std::array<std::array<float, 2>, 2> opticalRings;
-    bool loaded = false;
-    AuthoredCache()
+    bool loaded = false, closedParts = false, articulated = false;
+    explicit AuthoredCache(char const* filename, AuthoredCache const* full = nullptr)
     {
-        tString path = tDirectories::Data().GetReadPath("models/lightcycle-authored.bin");
+        tString path = tDirectories::Data().GetReadPath(filename);
         std::ifstream file(static_cast<char const*>(path), std::ios::in | std::ios::binary);
         gLightcycleAsset::Asset asset;
         if (!file || !gLightcycleAsset::Load(file, asset))
         {
-            con << "Authored lightcycle unavailable or invalid; using built-in fallback.\n";
+            if (!full)
+                con << "Authored lightcycle unavailable or invalid; using built-in fallback.\n";
             return;
+        }
+        // New group 3 meshes carry a negative visor U and per-vertex
+        // bank weights. Older exports use a UV suit mask instead.
+        auto const& armour = asset.parts[3][Shell];
+        articulated = std::any_of(armour.begin(), armour.end(), [](gLightcycleAsset::Vertex const& v)
+        {
+            return v.optical[0] < -.5f && v.optical[2] > 0;
+        });
+        if (full)
+        {
+            // A reduced variant must keep the same axles and material slots.
+            // Never switch to an incomplete bike or a more expensive mesh.
+            if (asset.centres != full->centres || articulated != full->articulated)
+                return;
+            std::size_t nearCount = 0, farCount = 0;
+            for (unsigned group = 0; group < 4; ++group)
+                for (unsigned material = 0; material < MaterialCount; ++material)
+                {
+                    auto const& nearPart = full->groups[group][material].vertices;
+                    auto const& farPart = asset.parts[group][material];
+                    if (nearPart.empty() != farPart.empty())
+                        return;
+                    nearCount += nearPart.size();
+                    farCount += farPart.size();
+                }
+            if (farCount >= nearCount)
+                return;
+        }
+        // Finishes are present only on the closed, revolved wheel meshes.
+        // Older exports contain one-sided surfaces which need both faces.
+        auto const& tread = asset.parts[1][Rubber];
+        closedParts = articulated && !tread.empty() && tread.front().optical[2] == 4;
+        for (int wheel = 0; wheel < 2; ++wheel)
+        {
+            float const height = asset.centres[wheel][2];
+            if (std::abs(height - gLightcycleProfile::Radii[wheel]) > .05f)
+                return;
+            gLightcycleAsset::FitTread(asset.parts[wheel + 1][Rubber], height);
         }
         std::size_t count = 0;
         for (unsigned group = 0; group < 4; ++group)
@@ -994,13 +1159,34 @@ struct AuthoredCache
             std::cerr << "Authored lightcycle loaded: " << count / 3 << " triangles\n";
     }
 };
-inline AuthoredCache const& AuthoredGeometry()
+inline AuthoredCache const& AuthoredGeometry(MeshSize size = MeshSize::Standard)
 {
-    static AuthoredCache const cache;
+    static AuthoredCache const cache("models/lightcycle-authored.bin");
+    if (!cache.loaded)
+        return cache;
+    if (size == MeshSize::Distant)
+    {
+        static AuthoredCache const reduced("models/lightcycle-distant.bin", &cache);
+        if (reduced.loaded)
+            return reduced;
+    }
+    if (size == MeshSize::Small || size == MeshSize::Distant)
+    {
+        static AuthoredCache const race("models/lightcycle-race.bin", &cache);
+        if (race.loaded)
+            return race;
+    }
+    else if (size == MeshSize::Sport)
+    {
+        static AuthoredCache const sport("models/lightcycle-sport.bin", &cache);
+        if (sport.loaded)
+            return sport;
+    }
     return cache;
 }
 
-inline void DrawAuthored(Parts const& parts, float r, float g, float b, float ringCentre = 0, float ringHalfWidth = 0)
+inline void DrawAuthored(Parts const& parts, float r, float g, float b,
+                         float ringCentre = 0, float ringHalfWidth = 0, float riderLean = 0)
 {
     for (int i = 0; i < MaterialCount; ++i)
         if (!parts[i].vertices.empty())
@@ -1012,7 +1198,7 @@ inline void DrawAuthored(Parts const& parts, float r, float g, float b, float ri
                                                                             : 1.f,
                                   ringCentre, ringHalfWidth);
 #endif
-            parts[i].Draw();
+            parts[i].Draw(riderLean);
         }
 }
 } // namespace Detail
@@ -1024,13 +1210,23 @@ float RearEmitterX()
 }
 float ModelWheelRadius(int wheel)
 {
-    return AuthoredAvailable() ? gLightcycleProfile::Radii[wheel ? 1 : 0] : WheelRadius;
+    auto const& model = Detail::AuthoredGeometry();
+    return model.loaded ? model.centres[wheel ? 1 : 0][2] : WheelRadius;
 }
 float RearProfileX(float height)
 {
     if (!AuthoredAvailable())
         return RearEmitterX();
     auto const& p = gLightcycleProfile::Rear;
+    // The first measured row starts above the floor. Follow the round
+    // tread down to its contact point instead of leaving a vertical cut.
+    if (height < p[0][0] && p[0][0] > 0)
+    {
+        float radius = ModelWheelRadius(0);
+        float h = std::max(0.f, height);
+        float fraction = h * (2 * radius - h) / (p[0][0] * (2 * radius - p[0][0]));
+        return RearAxle + (p[0][1] - RearAxle) * std::sqrt(fraction);
+    }
     for (unsigned i = 1; i < 33; ++i)
         if (height <= p[i][0])
         {
@@ -1040,22 +1236,23 @@ float RearProfileX(float height)
     return p[32][1];
 }
 
-void Render(float r, float g, float b, float rearAngle, float frontAngle, bool materialActive)
+void Render(float r, float g, float b, float rearAngle, float frontAngle, bool materialActive, MeshSize size, float riderLean)
 {
     r = std::max(0.f, std::min(1.f, r));
     g = std::max(0.f, std::min(1.f, g));
     b = std::max(0.f, std::min(1.f, b));
-    Detail::AuthoredCache const& authored = Detail::AuthoredGeometry();
+    Detail::AuthoredCache const& authored = Detail::AuthoredGeometry(size);
 
     GLint oldMatrixMode = GL_MODELVIEW;
     glGetIntegerv(GL_MATRIX_MODE, &oldMatrixMode);
     glPushAttrib(GL_ENABLE_BIT | GL_LIGHTING_BIT | GL_CURRENT_BIT | GL_TEXTURE_BIT | GL_COLOR_BUFFER_BIT | GL_POLYGON_BIT | GL_DEPTH_BUFFER_BIT);
     glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
 #ifdef HAVE_GLEW
-    GLint oldArrayBuffer = 0;
+    GLint oldArrayBuffer = 0, oldElements = 0;
     if (GLEW_VERSION_1_5)
     {
         glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &oldArrayBuffer);
+        glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &oldElements);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
     }
     if (GLEW_VERSION_1_3)
@@ -1090,6 +1287,7 @@ void Render(float r, float g, float b, float rearAngle, float frontAngle, bool m
     glDisable(GL_COLOR_MATERIAL);
     glDisable(GL_BLEND);
     glDisable(GL_ALPHA_TEST);
+    // The fairing and its inlays are open even at full resolution.
     glDisable(GL_CULL_FACE);
     glDisable(GL_POLYGON_OFFSET_FILL);
     glEnable(GL_LIGHTING);
@@ -1113,25 +1311,35 @@ void Render(float r, float g, float b, float rearAngle, float frontAngle, bool m
     {
         if (materialActive)
         {
-            static rFileTexture mask(rTextureGroups::TEX_OBJ, "textures/lightcycle_suit_mask.png");
-            mask.Select(true);
+            if (!authored.articulated)
+            {
+                static rFileTexture mask(rTextureGroups::TEX_OBJ, "textures/lightcycle_suit_mask.png");
+                mask.Select(true);
+            }
             glEnableClientState(GL_TEXTURE_COORD_ARRAY);
         }
         Detail::DrawAuthored(authored.groups[0], r, g, b);
+        // Wheels and rider have consistent winding. The camera reverses
+        // front faces in the mirrored pass.
+        if (authored.closedParts)
+        {
+            glEnable(GL_CULL_FACE);
+            glCullFace(GL_BACK);
+        }
         for (int wheel = 0; wheel < 2; ++wheel)
         {
             glPushMatrix();
             auto const& c = authored.centres[wheel];
             glTranslatef(c[0], c[1], c[2]);
-            glRotatef(-(wheel ? frontAngle : rearAngle) * 180.f / Detail::Pi, 0, 1, 0);
+            glRotatef((wheel ? frontAngle : rearAngle) * 180.f / Detail::Pi, 0, 1, 0);
             Detail::DrawAuthored(authored.groups[wheel + 1], r, g, b, authored.opticalRings[wheel][0], authored.opticalRings[wheel][1]);
             glPopMatrix();
         }
 #ifdef HAVE_GLEW
         if (GLEW_VERSION_1_3)
-            glMultiTexCoord1f(GL_TEXTURE3, 1.f);
+            glMultiTexCoord1f(GL_TEXTURE3, authored.articulated ? 2.f : 1.f);
 #endif
-        Detail::DrawAuthored(authored.groups[3], r, g, b);
+        Detail::DrawAuthored(authored.groups[3], r, g, b, 0, 0, authored.articulated ? riderLean : 0);
     }
     else
     {
@@ -1145,7 +1353,7 @@ void Render(float r, float g, float b, float rearAngle, float frontAngle, bool m
         {
             glPushMatrix();
             glTranslatef(wheel ? FrontAxle : RearAxle, 0, WheelRadius);
-            glRotatef(-(wheel ? frontAngle : rearAngle) * 180.f / Detail::Pi, 0, 1, 0);
+            glRotatef((wheel ? frontAngle : rearAngle) * 180.f / Detail::Pi, 0, 1, 0);
             Detail::Draw(cache.wheel, r, g, b);
             glPopMatrix();
         }
@@ -1167,7 +1375,10 @@ void Render(float r, float g, float b, float rearAngle, float frontAngle, bool m
     glMatrixMode(oldMatrixMode);
 #ifdef HAVE_GLEW
     if (GLEW_VERSION_1_5)
+    {
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, oldElements);
         glBindBuffer(GL_ARRAY_BUFFER, oldArrayBuffer);
+    }
 #endif
     glPopClientAttrib();
     glPopAttrib();

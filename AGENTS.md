@@ -87,7 +87,7 @@ The game features single-player mode with AI opponents, multiplayer client-serve
 - **Testing**: doctest framework, custom test harness
 - **Documentation**: Doxygen
 - **Code Coverage**: lcov, genhtml, gcov (GCC), llvm-cov (Clang)
-- **CI/CD**: GitLab CI, Docker-based workflows; `.github/workflows/graphics-build.yml` checks Linux client/server builds, including the client without GLEW and the split-screen bloom test on software OpenGL.
+- **CI/CD**: GitLab CI, Docker-based workflows; `.github/workflows/graphics-build.yml` checks Linux client/server builds, including the client without GLEW and the split-screen bloom and ribbon edge tests on software OpenGL.
 
 ## Coding Conventions
 
@@ -164,6 +164,10 @@ Tools/Utilities (src/tools/)
 - **Memory Pools**: Custom allocators in `tMemManager`
 - **Stack Allocation**: `tMemStack` for temporary allocations
 - **Heap Management**: `tHeap` for custom memory management
+
+### Legacy graphics
+
+Legacy supports one textured track with local light reflections when full floor mirroring and bloom are off. Package the rider generator alongside both model exporters. Keep this option usable on software OpenGL.
 
 ## Build System
 

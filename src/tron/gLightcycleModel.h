@@ -10,11 +10,13 @@ constexpr float FrontAxle = 1.55f;
 constexpr float WheelRadius = .72f;
 constexpr float VisibilityRadius = 3.f;
 #ifndef DEDICATED
+// Keep the camera target at full session detail. Distant opponents can use lighter meshes.
+enum class MeshSize { Standard, Sport, Small, Distant };
 bool AuthoredAvailable();
 float RearEmitterX();
 float ModelWheelRadius(int wheel);
 float RearProfileX(float height);
-void Render(float r, float g, float b, float rearAngle, float frontAngle, bool materialActive);
+void Render(float r, float g, float b, float rearAngle, float frontAngle, bool materialActive, MeshSize size, float riderLean);
 #endif
 }
 #endif

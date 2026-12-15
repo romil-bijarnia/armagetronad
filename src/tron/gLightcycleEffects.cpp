@@ -11,10 +11,9 @@
 
 namespace gLightcycleEffects
 {
-void Render(float r, float g, float b, float seconds, float speed,
-            bool braking, float bank, float birthAge)
+void Render(float r, float g, float b, float seconds, float speed, float birthAge)
 {
-    if (!std::isfinite(seconds) || !std::isfinite(speed) || !std::isfinite(bank))
+    if (!std::isfinite(seconds) || !std::isfinite(speed))
         return;
     RenderEnd();
     glPushAttrib(GL_ENABLE_BIT | GL_CURRENT_BIT | GL_COLOR_BUFFER_BIT |
@@ -71,7 +70,7 @@ void Render(float r, float g, float b, float seconds, float speed,
         float phase = clock * (1.2f + .05f * i) + i * .6180339f;
         phase -= std::floor(phase);
         float side = i % 2 ? -1.f : 1.f;
-        float x = -1.88f - phase * (.9f + drive);
+        float x = gLightcycleModel::RearEmitterX() - phase * (.9f + drive);
         float y = side * (.07f + .13f * phase);
         float z = .20f + .10f * (i % 4) + .025f * std::sin(clock * 3 + i);
         float width = .009f + .009f * (1 - phase);
@@ -89,31 +88,6 @@ void Render(float r, float g, float b, float seconds, float speed,
     }
     RenderEnd();
 
-    // A brief curved contact glint follows visual banking. It is illumination
-    // on the glass, never a second trail or a change to the collision corner.
-    float corner = std::min(1.f, std::fabs(bank) * 5.f);
-    if (corner > .015f || braking)
-    {
-        float side = bank < 0 ? -1.f : 1.f;
-        for (int wheel = 0; wheel < 2; ++wheel)
-        {
-            float axle = wheel ? 1.55f : -1.45f;
-            BeginTriangleStrip();
-            for (int i = 0; i <= 24; ++i)
-            {
-                float u = i / 24.f, a = pi * (.12f + .75f * u);
-                float fade = std::sin(u * pi) * (corner * .28f + (braking ? .10f : 0.f));
-                float x = axle - .80f * std::sin(a);
-                float y = side * .76f * std::cos(a);
-                colour(fade, .12f);
-                glVertex3f(x, y, .024f);
-                colour(0);
-                glVertex3f(x - .12f, y + side * .16f, .024f);
-            }
-            RenderEnd();
-        }
-    }
-
     // Wheel hoops establish the vehicle first. The chassis grows between them,
     // then these temporary construction lines resolve into the actual shell.
     // Absolute birth age keeps the reflection and main image in the same stage.
@@ -129,20 +103,21 @@ void Render(float r, float g, float b, float seconds, float speed,
         for (int wheel = 0; wheel < 2; ++wheel)
         {
             float progress = smooth(.015f + .04f * wheel, .50f + .04f * wheel, u);
-            float axle = wheel ? 1.55f : -1.45f;
+            float const axle = wheel ? gLightcycleModel::FrontAxle : gLightcycleModel::RearAxle;
+            float const wheelRadius = gLightcycleModel::ModelWheelRadius(wheel);
             for (int ring = 0; ring < 3; ++ring)
             {
                 float side = (ring - 1) * .44f;
-                float radius = .72f + (.20f + .06f * ring) * (1 - progress);
+                float radius = wheelRadius + (.20f + .06f * ring) * (1 - progress);
                 BeginTriangleStrip();
                 for (int i = 0; i <= 96; ++i)
                 {
                     float f = i / 96.f;
                     float a = 2 * pi * (f * progress + .10f * ring + (wheel ? u * .25f : -u * .25f));
                     float edge = std::min(1.f, (1 - f) * 12.f);
-                    colour(resolve * edge * .75f, .52f);
-                    glVertex3f(axle + (radius - .010f) * std::cos(a), side, .72f + (radius - .010f) * std::sin(a));
-                    glVertex3f(axle + (radius + .010f) * std::cos(a), side, .72f + (radius + .010f) * std::sin(a));
+                    colour(resolve * edge * .75f, .15f);
+                    glVertex3f(axle + (radius - .010f) * std::cos(a), side, wheelRadius + (radius - .010f) * std::sin(a));
+                    glVertex3f(axle + (radius + .010f) * std::cos(a), side, wheelRadius + (radius + .010f) * std::sin(a));
                 }
                 RenderEnd();
             }
@@ -174,8 +149,11 @@ void Render(float r, float g, float b, float seconds, float speed,
         glActiveTexture(texture);
 #endif
 }
-void GroundLight(float r, float g, float b, float assembly)
+void GroundLight(float r, float g, float b, float assembly, bool braking, bool small,
+                 float speed, float bank)
 {
+    if (!std::isfinite(speed) || !std::isfinite(bank))
+        return;
     RenderEnd();
     glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT |
                  GL_CURRENT_BIT | GL_TEXTURE_BIT | GL_POLYGON_BIT | GL_LIGHTING_BIT);
@@ -200,77 +178,158 @@ void GroundLight(float r, float g, float b, float assembly)
     // Fit contact occlusion to the actual axles and chassis. This replaces the
     // old bike's rectangular shadow; it follows visual yaw without banking off
     // the floor. Fade it with assembly so no full-bike shadow precedes the bike.
-    auto contact = [&](float x, float radiusX, float radiusY, float opacity)
+    // Reuse the same circle and sample the falloff once per band. Most of
+    // the projected area is in the outer bands where the pool fades to zero.
+    struct Circle
     {
-        for (int band = 0; band < 6; ++band)
+        float x[25], y[25];
+        Circle()
         {
-            float inner = band / 6.f, outer = (band + 1) / 6.f;
-            glBegin(GL_QUAD_STRIP);
-            for (int i = 0; i <= 40; ++i)
+            for (int i = 0; i <= 24; ++i)
             {
-                float a = i * (2.f * M_PI / 40.f), c = std::cos(a), s = std::sin(a);
-                auto vertex = [&](float radius)
-                {
-                    float fade = 1.f - radius * radius;
-                    glColor4f(0, 0, 0, opacity * assembly * fade * fade);
-                    glVertex3f(x + radiusX * radius * c, radiusY * radius * s, .010f);
-                };
-                vertex(inner);
-                vertex(outer);
+                float angle = i * (2.f * M_PI / 24.f);
+                x[i] = std::cos(angle);
+                y[i] = std::sin(angle);
+            }
+        }
+    };
+    static Circle const circle;
+    int const bands = small ? 3 : 5;
+    int const stride = small ? 2 : 1;
+    auto pool = [&](float x, float radiusX, float radiusY, float power, bool shadow)
+    {
+        float const z = shadow ? .017f : .014f;
+        auto energy = [&](float radius)
+        {
+            float fade = 1.f - radius * radius;
+            return power * assembly * fade * (shadow ? fade : std::exp(-4.f * radius * radius));
+        };
+        for (int band = 0; band < bands; ++band)
+        {
+            float inner = float(band) / bands, outer = float(band + 1) / bands;
+            float low = energy(inner), high = energy(outer);
+            glBegin(GL_QUAD_STRIP);
+            for (int i = 0; i <= 24; i += stride)
+            {
+                float dx = radiusX * circle.x[i], dy = radiusY * circle.y[i];
+                glColor4f(shadow ? 0 : r, shadow ? 0 : g, shadow ? 0 : b, low);
+                glVertex3f(x + inner * dx, inner * dy, z);
+                glColor4f(shadow ? 0 : r, shadow ? 0 : g, shadow ? 0 : b, high);
+                glVertex3f(x + outer * dx, outer * dy, z);
             }
             glEnd();
         }
     };
-    contact(.05f, 1.65f, .58f, .25f);
-    contact(gLightcycleModel::RearAxle, .52f, .58f, .64f);
-    contact(gLightcycleModel::FrontAxle, .52f, .58f, .64f);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+    // Stretch the soft pool itself on acceleration. Hard-edged streak
+    // quads used to leave straight cuts and crescents under a banking bike.
+    float const drive = std::max(0.f, std::min(1.f, speed / 60.f));
+    float const stretch = drive / (1.f + 5.f * std::fabs(bank));
+    pool(gLightcycleModel::RearAxle - .45f * stretch, braking ? 3.75f : 2.95f + stretch,
+         2.52f, braking ? .65f : .33f, false);
+    pool(gLightcycleModel::FrontAxle, 2.55f, 2.38f, .26f, false);
+    pool(.15f, 2.50f, 1.84f, .10f, false);
+    if (!small)
+        pool(-.35f, 5.5f, 4.2f, .06f, false);
+
+    // Occlude the reflected glow where the rubber touches the track.
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    pool(.05f, 1.85f, .65f, .61f, true);
+    pool(gLightcycleModel::RearAxle, .44f, .36f, .87f, true);
+    pool(gLightcycleModel::FrontAxle, .44f, .36f, .87f, true);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE);
 
-    // Smooth local pools, strongest at the wheels and falling to zero before
-    // they reach the next cycle. They follow heading but stay on the ground
-    // when the visual bike leans into a turn.
-    auto pool = [&](float x, float radiusX, float radiusY, float power)
+    // The nose lamps cast a cold pool distinct from the wheel inlays.
+    // Keep the origin at the lenses and lead the turn as the bike banks.
+    float const reach = (11.5f + 7.5f * drive) * (braking ? .77f : 1.f);
+    float const lead = -std::max(-.42f, std::min(.42f, bank));
+    constexpr int rows = 12, columns = 20;
+    float profile[columns + 1];
+    for (int i = 0; i <= columns; ++i)
     {
-        auto energy = [power, assembly](float r)
-        { return power * assembly * std::exp(-4.f * r * r) * (1.f - r * r); };
-        for (int band = 0; band < 6; ++band)
+        float v = i * (2.f / columns) - 1.f;
+        float falloff = 1.f - v * v;
+        profile[i] = falloff * falloff;
+    }
+    float const sine = std::sin(bank), cosine = std::cos(bank);
+    // A little scattered light just outside each ring helps the
+    // silhouette stay legible in shadow. Keep the wheel centres dark.
+    if (!small && assembly > 0)
+    {
+        for (int wheel = 0; wheel < 2; ++wheel)
         {
-            float inner = band / 6.f, outer = (band + 1) / 6.f;
-            glBegin(GL_QUAD_STRIP);
-            for (int i = 0; i <= 48; ++i)
+            float const axle = wheel ? gLightcycleModel::FrontAxle : gLightcycleModel::RearAxle;
+            float const radius = gLightcycleModel::ModelWheelRadius(wheel);
+            for (float side : {-1.f, 1.f})
             {
-                float a = i * (2.f * M_PI / 48.f), c = std::cos(a), s = std::sin(a);
-                glColor4f(r, g, b, energy(inner));
-                glVertex3f(x + radiusX * inner * c, radiusY * inner * s, .014f);
-                glColor4f(r, g, b, energy(outer));
-                glVertex3f(x + radiusX * outer * c, radiusY * outer * s, .014f);
+                auto vertex = [&](int i, float size, float alpha)
+                {
+                    float const z = radius * (1 + circle.y[i] * size);
+                    float const y = side * .40f;
+                    glColor4f(r, g, b, assembly * alpha);
+                    glVertex3f(axle + radius * size * circle.x[i], y * cosine - z * sine, y * sine + z * cosine);
+                };
+                for (float extent : {.48f, 1.23f})
+                {
+                    glBegin(GL_QUAD_STRIP);
+                    for (int i = 0; i <= 24; ++i)
+                    {
+                        vertex(i, .74f, .19f);
+                        vertex(i, extent, 0);
+                    }
+                    glEnd();
+                }
             }
+        }
+    }
+
+    // A small volume of scattered light at the two lenses. Draw it
+    // before the opaque bike so the cowling occludes the back of it.
+    float const nose = gLightcycleModel::FrontAxle + .55f;
+    float const lensHeight = .64f * cosine;
+    float const lensOffset = -.64f * sine;
+    for (float side : {-1.f, 1.f})
+    {
+        float const y = lensOffset + side * .28f * cosine;
+        float const z = lensHeight + side * .28f * sine;
+        for (int band = 0; band < 2; ++band)
+        {
+            float const radius = band ? .96f : .36f;
+            glBegin(GL_TRIANGLE_FAN);
+            glColor4f(.75f, .94f, 1.f, assembly * (band ? .16f : .72f));
+            glVertex3f(nose + .08f, y, z);
+            glColor4f(.16f, .61f, 1.f, 0.f);
+            for (int i = 0; i <= 24; i += 2 * stride)
+                glVertex3f(nose, y + circle.x[i] * radius, z + circle.y[i] * radius * .44f);
             glEnd();
         }
-    };
-    pool(gLightcycleModel::RearAxle, 1.25f, .95f, .055f);
-    pool(gLightcycleModel::FrontAxle, 1.25f, .95f, .055f);
-    pool(.15f, 1.55f, .78f, .015f);
+    }
 
-    // The white nose lamps project a short, soft cone onto the polished floor.
-    // This is local illumination; it does not blur the scene or HUD.
-    auto beamVertex = [assembly](float u, float v)
+    // Two distinct patches at the nose converge into a single pool ahead
+    // of the bike. Bias the samples towards the light source so the two
+    // lobes separate at low resolution as well as in the full-size pass.
+    auto project = [&](int row, int i)
     {
-        float width = .24f + u * .90f;
-        float fade = (1.f - u) * (1.f - u) * std::exp(-2.5f * u);
-        fade *= std::min(1.f, u * 18.f) * (1.f - v * v) * (1.f - v * v);
-        glColor4f(.68f, .88f, 1.f, .12f * fade * assembly);
-        glVertex3f(gLightcycleModel::FrontAxle + .62f + u * 6.f, v * width, .016f);
+        float t = row * (1.f / rows);
+        float u = t * (.32f + .68f * t);
+        float v = i * (2.f / columns) - 1.f;
+        float width = .86f + u * (3.65f + drive);
+        float edge = (std::fabs(v * width) - .28f) / (.18f + 1.45f * u);
+        float lens = std::max(0.f, 1.f - 2.25f * u) / (1.f + edge * edge);
+        float fade = (1.f - u) * (1.f - u) * std::min(1.f, t * rows);
+        float core = .68f * lens + .32f * profile[i] * (1.f - u);
+        glColor4f(.19f + .81f * core, .78f + .22f * core, 1.f,
+                  fade * profile[i] * (.39f + .65f * lens) * assembly);
+        glVertex3f(gLightcycleModel::FrontAxle + .46f + u * reach,
+                   v * width + lensOffset + lead * .38f * u * reach, .016f);
     };
-    for (int row = 0; row < 20; ++row)
+    for (int row = 0; row < rows; row += stride)
     {
-        float u0 = row / 20.f, u1 = (row + 1) / 20.f;
         glBegin(GL_QUAD_STRIP);
-        for (int col = 0; col <= 16; ++col)
+        for (int i = 0; i <= columns; i += stride)
         {
-            float v = -1.f + col / 8.f;
-            beamVertex(u0, v);
-            beamVertex(u1, v);
+            project(row, i);
+            project(row + stride, i);
         }
         glEnd();
     }

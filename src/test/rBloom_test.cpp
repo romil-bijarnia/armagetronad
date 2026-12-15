@@ -8,6 +8,8 @@
 #include "doctest.h"
 #include "eAdvWall.h"
 #include "gArenaBackdrop.h"
+#include "gLightcycleMaterial.h"
+#include "gLightwallMaterial.h"
 #include "gLegacyView.h"
 #include "rBloom.h"
 #include "rRender.h"
@@ -74,6 +76,19 @@ int Red(int x, int y)
     return rgba[0];
 }
 
+// A smooth wash can vary in brightness. Repeated narrow peaks across
+// the sheet create false rails. Measure the sharpest change of slope
+// inside a column of RGBA pixels, excluding the actual edges.
+int InteriorPeak(GLubyte const* pixels, int rows)
+{
+    int sharpest = 0;
+    for (int row = 1; row < rows - 1; ++row)
+    {
+        int const i = 4 * row;
+        sharpest = std::max(sharpest, std::abs(pixels[i - 4] - 2 * pixels[i] + pixels[i + 4]));
+    }
+    return sharpest;
+}
 }
 
 TEST_CASE("Bloom cannot cross viewport edges and the vignette is local" *
@@ -308,4 +323,713 @@ TEST_CASE("Legacy view rebuilds stadium buffers and preserves the caller's bindi
     glDeleteBuffers(2, buffers);
 }
 
+TEST_CASE("Legacy ribbon rails write depth and preserve player colour" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    glViewport(0, 0, 64, 64);
+    glClearColor(0, 0, 1, 1);
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+
+    // Put the tyre centre at (0, 0, .5) and sample the same line as a
+    // settled wall, a fading wall and a new section crossing the tyre.
+    gLightwallMaterial::Scope material;
+    material.Bind(0, 30, -.8f, 0, 1, 0, 1, .8f, .5f);
+    REQUIRE(gLightwallMaterial::IsActive());
+    struct Sample
+    {
+        GLubyte rgba[4];
+        GLfloat depth;
+    };
+    auto rail = [](float along, float alpha, bool mirror)
+    {
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        ModelMatrix();
+        glLoadIdentity();
+        glRotatef(-90, 1, 0, 0);
+        if (mirror)
+            glScalef(1, 1, -1);
+
+        // Centre the red filament on pixel row 48 (row 15 in the mirror).
+        float const height = 16.5f / 32;
+        BeginLines();
+        glColor4f(1, 0, 0, alpha);
+        glTexCoord4f(along, 0, -1, height);
+        glVertex3f(-.75f, 0, height);
+        glVertex3f(.75f, 0, height);
+        RenderEnd();
+        Sample sample;
+        int const y = mirror ? 15 : 48;
+        glReadPixels(32, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, sample.rgba);
+        glReadPixels(32, y, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &sample.depth);
+        return sample;
+    };
+
+    Sample const visible = rail(0, 1, false);
+    CHECK(visible.depth == doctest::Approx(.5).epsilon(.001));
+    CHECK(visible.rgba[0] > 220);
+    CHECK(visible.rgba[1] == 0);
+    CHECK(visible.rgba[2] > 0);
+    CHECK(std::abs(visible.rgba[0] + visible.rgba[2] - 255) <= 2);
+    Sample const reflected = rail(0, 1, true);
+    CHECK(reflected.rgba[0] > 0);
+    CHECK(reflected.rgba[0] < visible.rgba[0]);
+    Sample const fading = rail(0, .5f, false);
+    CHECK(std::abs(2 * fading.rgba[0] - visible.rgba[0]) <= 2);
+    Sample const invisible = rail(0, 0, false);
+    CHECK(invisible.rgba[0] == 0);
+    CHECK(invisible.depth == 1);
+    Sample const clipped = rail(30, 1, false);
+    CHECK(clipped.rgba[0] == 0);
+    CHECK(clipped.depth == 1);
+
+    // Sample a resolved red sheet over blue, then over black. The edges must
+    // retain their bright cores and the interior must transmit the background.
+    auto sheet = [](float background, int y, float r = 1, float g = 0, float b = 0)
+    {
+        glClearColor(0, 0, background, 1);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        BeginQuads();
+        glColor4f(r, g, b, 1);
+        glTexCoord4f(0, 1, 0, .875f);
+        glVertex3f(-.75f, 0, 0);
+        glTexCoord4f(1, 1, 0, .875f);
+        glVertex3f(.75f, 0, 0);
+        glTexCoord4f(1, 0, 0, .875f);
+        glVertex3f(.75f, 0, .875f);
+        glTexCoord4f(0, 0, 0, .875f);
+        glVertex3f(-.75f, 0, .875f);
+        RenderEnd();
+        Sample sample = {};
+        glReadPixels(32, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, sample.rgba);
+        return sample;
+    };
+    Sample const middle = sheet(0, 46);
+    Sample const through = sheet(1, 46);
+    CHECK(middle.rgba[0] > 40);
+    CHECK(middle.rgba[1] < 10);
+    CHECK(through.rgba[0] == middle.rgba[0]);
+    CHECK(through.rgba[2] > 145);
+    CHECK(through.rgba[2] < 255);
+    CHECK(sheet(0, 59).rgba[0] > middle.rgba[0]);
+    CHECK(sheet(0, 32).rgba[0] > middle.rgba[0]);
+
+    // Both lips stay bright without losing hue to a broad white highlight.
+    for (int y : {32, 59})
+    {
+        Sample const cyan = sheet(0, y, 1.f / 15, 13.f / 15, 1);
+        Sample const amber = sheet(0, y, 1, .4f, 0);
+        CHECK(cyan.rgba[2] > 200);
+        CHECK(cyan.rgba[1] > 3 * cyan.rgba[0]);
+        CHECK(amber.rgba[0] > 200);
+        CHECK(amber.rgba[0] > 1.4f * amber.rgba[1]);
+        CHECK(amber.rgba[1] > 3 * amber.rgba[2]);
+    }
+
+    // The hot band is set in from the foot. It has a brighter core with
+    // coloured edges, even when the whole wall is only 28 pixels tall.
+    for (bool warm : {false, true})
+    {
+        auto ribbon = [&](int row)
+        {
+            return warm ? sheet(0, row, 1, .4f, 0) : sheet(0, row, 1.f / 15, 13.f / 15, 1);
+        };
+        int const weak = warm ? 2 : 0;
+        int const strong = warm ? 0 : 2;
+        auto const foot = ribbon(32), filament = ribbon(33), field = ribbon(40);
+        CHECK(filament.rgba[weak] > foot.rgba[weak] + 70);
+        CHECK(filament.rgba[strong] > 225);
+        CHECK(filament.rgba[strong] > filament.rgba[weak] + 12);
+        CHECK(field.rgba[weak] < 60);
+    }
+
+    // Track a column as the current crosses it. Only the illumination
+    // moves. The collision edges stay at exactly the same pixel rows.
+    auto column = [&](int x)
+    {
+        sheet(0, 46);
+        std::vector<GLubyte> pixels(30 * 4);
+        glReadPixels(x, 31, 1, 30, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        CHECK(InteriorPeak(pixels.data() + 5 * 4, 20) < 10);
+        CHECK(pixels.front() == 0);
+        CHECK(pixels[4] > 200);
+        CHECK(pixels[28 * 4] > 200);
+        CHECK(pixels[29 * 4] == 0);
+        return pixels;
+    };
+    auto const first = column(32);
+    gLightwallMaterial::Scope later;
+    later.Bind(.8f, 30, -.8f, 0, 1, 0, 1, .8f, .5f);
+    auto const second = column(32);
+    int change = 0;
+    for (int row = 5; row < 25; ++row)
+        change += std::abs(first[4 * row] - second[4 * row]);
+    CHECK(change > 60);
+    column(12);
+    column(52);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+TEST_CASE("Legacy ribbon rails remain luminous with distance and occlude the far side" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    glViewport(0, 0, 256, 256);
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glClearColor(0, 0, 0, 1);
+    ProjMatrix();
+    glLoadIdentity();
+    ModelMatrix();
+    glLoadIdentity();
+    glTranslatef(0, .5f / 128, 0);
+    glRotatef(-90, 1, 0, 0);
+    gLightwallMaterial::Scope material;
+    material.Bind(0, 30, -5, 0, 1, 0, 1);
+    REQUIRE(gLightwallMaterial::IsActive());
+
+    // Hold the lower rail on a pixel centre. Vary the wall's apparent
+    // height in 1080p reference pixels while testing both team colours.
+    for (bool amber : {false, true})
+    {
+        auto rail = [&](float pixels)
+        {
+            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            BeginLines();
+            glColor4f(amber ? 1.f : .067f, amber ? .4f : .867f, amber ? 0.f : 1.f, 1);
+            glTexCoord4f(0, 1, -1, pixels / 540);
+            glVertex3f(-.75f, 0, 0);
+            glVertex3f(.75f, 0, 0);
+            RenderEnd();
+            GLubyte colour[4] = {};
+            GLfloat depth = 1;
+            glReadPixels(128, 128, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, colour);
+            glReadPixels(128, 128, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
+            CHECK(depth == doctest::Approx(.5).epsilon(.001));
+            return int(colour[amber ? 0 : 2]);
+        };
+        int const far = rail(6), middle = rail(26), close = rail(62);
+        CHECK(far > 180);
+        CHECK(far < middle);
+        CHECK(middle == close);
+        CHECK(close > 220);
+    }
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+TEST_CASE("Legacy ribbon bends only the current viewport and reuses the opaque pass" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open(512, 256);
+    if (!GLEW_VERSION_3_0)
+        return;
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    ProjMatrix();
+    glLoadIdentity();
+    ModelMatrix();
+    glLoadIdentity();
+    glRotatef(-90, 1, 0, 0);
+    GLuint previous = 0;
+    glGenTextures(1, &previous);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, previous);
+    glActiveTexture(GL_TEXTURE0);
+    // A green view beside a blue view, with a black stripe in the blue one.
+    glClearColor(0, 1, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glViewport(256, 0, 256, 256);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(256, 0, 256, 256);
+    glClearColor(0, 0, 1, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glScissor(256, 188, 256, 4);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glScissor(256, 0, 256, 256);
+
+    auto sheet = [](int x, float seconds)
+    {
+        gLightwallMaterial::Scope material;
+        material.Bind(seconds, 30, -5, 0, 1, 0, 1, .8f, .5f, 0, true);
+        REQUIRE(gLightwallMaterial::IsActive());
+        CHECK(glIsEnabled(GL_SCISSOR_TEST));
+        // Remove the original after capture. Any green or blue in a red
+        // membrane must now come from the shared scene texture.
+        glClear(GL_COLOR_BUFFER_BIT);
+        BeginQuads();
+        glColor4f(1, 0, 0, 1);
+        glTexCoord4f(0, 1, 0, 1);
+        glVertex3f(-1, 0, 0);
+        glTexCoord4f(1, 1, 0, 1);
+        glVertex3f(1, 0, 0);
+        glTexCoord4f(1, 0, 0, 1);
+        glVertex3f(1, 0, 1);
+        glTexCoord4f(0, 0, 0, 1);
+        glVertex3f(-1, 0, 1);
+        RenderEnd();
+        std::vector<GLubyte> pixels(128 * 4);
+        glReadPixels(x, 128, 1, 128, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        return pixels;
+    };
+    gLightwallMaterial::BeginView();
+    auto const right = sheet(256, 0);
+    CHECK(right[4 * 45 + 2] > 55);
+    CHECK(right[4 * 45 + 1] == 0);
+    CHECK(right == sheet(256, 0));
+    // The captured stripe stays fixed, but its image through the moving
+    // sheet must shift. A simple translucent tint would leave it in place.
+    auto const later = sheet(256, .8f);
+    auto stripe = [](std::vector<GLubyte> const& pixels)
+    {
+        float weighted = 0, total = 0;
+        for (int i = 54; i < 70; ++i)
+        {
+            float const darkness = std::max(0, 60 - int(pixels[4 * i + 2]));
+            weighted += i * darkness;
+            total += darkness;
+        }
+        REQUIRE(total > 40);
+        return weighted / total;
+    };
+    CHECK(std::abs(stripe(right) - stripe(later)) > .15f);
+    glActiveTexture(GL_TEXTURE1);
+    GLint id = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &id);
+    CHECK(GLuint(id) == previous);
+    glActiveTexture(GL_TEXTURE0);
+    glViewport(0, 0, 256, 256);
+    glScissor(0, 0, 256, 256);
+    gLightwallMaterial::BeginView();
+    auto const left = sheet(255, .8f);
+    CHECK(left[4 * 45 + 1] > 55);
+    CHECK(left[4 * 45 + 2] == 0);
+    glDisable(GL_SCISSOR_TEST);
+    glDeleteTextures(1, &previous);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+TEST_CASE("Legacy ribbon colours carry through to the wheel lights" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    glViewport(0, 0, 64, 64);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    ProjMatrix();
+    glLoadIdentity();
+    ModelMatrix();
+    glLoadIdentity();
+
+    // Draw the outer face of an emissive ring. Pixel 52 is 0.041 units
+    // outside its centre line, still well inside the 0.10 half-width.
+    auto wheel = [](float r, float g, float b, GLubyte* rgba, int x = 52)
+    {
+        gLightcycleMaterial::Scope material(r, g, b, -1.45f, 1.55f, .65f, .62f);
+        REQUIRE(material.IsActive());
+        GLfloat const emissive[4] = {1, 1, 1, 1};
+        glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, emissive);
+        glMultiTexCoord3f(GL_TEXTURE1, 1, .60f, .10f);
+        BeginQuads();
+        glVertex3f(-.9f, .4f, 0);
+        glVertex3f(.9f, .4f, 0);
+        glVertex3f(.9f, .9f, 0);
+        glVertex3f(-.9f, .9f, 0);
+        RenderEnd();
+        glReadPixels(x, 52, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    };
+    GLubyte cyan[4] = {}, amber[4] = {};
+    wheel(1.f / 15, 13.f / 15, 1, cyan);
+    wheel(1, .4f, 0, amber);
+    CHECK(cyan[2] > 200);
+    CHECK(cyan[1] > 3 * cyan[0]);
+    CHECK(amber[0] > 200);
+    CHECK(amber[0] > 1.4f * amber[1]);
+    CHECK(amber[1] > 3 * amber[2]);
+    GLubyte centre[4] = {};
+    wheel(1.f / 15, 13.f / 15, 1, centre, 51);
+    CHECK(centre[0] > cyan[0] + 80);
+    CHECK(centre[2] > centre[0]);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+TEST_CASE("Legacy view keeps a crisp trim edge and stable subpixel brightness" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    glViewport(0, 0, 64, 64);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    ProjMatrix();
+    glLoadIdentity();
+    ModelMatrix();
+    glLoadIdentity();
+    glTranslatef(0, 0, -.8f);
+    gLightcycleMaterial::Scope material(1, .4f, 0, -1.45f, 1.55f, .65f, .62f);
+    REQUIRE(material.IsActive());
+    GLfloat const black[] = {0, 0, 0, 1};
+    glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE, black);
+    glMultiTexCoord3f(GL_TEXTURE1, 3, 0, 0);
+    // A shell seam is .024 model units across. Move its centre by
+    // half a pixel while keeping the geometry and illumination fixed.
+    auto sample = [](float unitsPerPixel, float centre)
+    {
+        BeginQuads();
+        glNormal3f(0, 0, 1);
+        glTexCoord4f(0, 0, 1, -centre * unitsPerPixel);
+        glVertex3f(-1, -1, 0);
+        glTexCoord4f(0, 0, 1, (64 - centre) * unitsPerPixel);
+        glVertex3f(1, -1, 0);
+        glVertex3f(1, 1, 0);
+        glTexCoord4f(0, 0, 1, -centre * unitsPerPixel);
+        glVertex3f(-1, 1, 0);
+        RenderEnd();
+    };
+    sample(.006f, 32);
+    CHECK(Red(30, 32) > 225);
+    CHECK(Red(29, 32) < 75);
+    CHECK(Red(33, 32) > 225);
+    CHECK(Red(34, 32) < 75);
+
+    sample(.04f, 32.5f);
+    int const background = Red(30, 32);
+    int const centred = Red(32, 32) - background;
+    sample(.04f, 32);
+    int const split = Red(31, 32) + Red(32, 32) - 2 * background;
+    CHECK(centred > 105);
+    CHECK(centred < 185);
+    CHECK(std::abs(centred - split) <= 4);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+TEST_CASE("Legacy view reflects passing riders on the facing side of the fairing" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    glViewport(0, 0, 64, 64);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    ProjMatrix();
+    glLoadIdentity();
+    ModelMatrix();
+    glLoadIdentity();
+    glTranslatef(0, 0, -.8f);
+    glMultiTexCoord1f(GL_TEXTURE1, 1);
+    glMultiTexCoord4f(GL_TEXTURE2, .32f, 0, .84f, 0);
+
+    // This patch reflects towards +X. A bike passing on that side
+    // should light it without changing the surface's own colour.
+    auto panel = [](float x)
+    {
+        gLightcycleMaterial::Bounce spill;
+        spill.Add(x, 0, 1, .4f, 0);
+        gLightcycleMaterial::Scope material(0, .8f, 1, -1.45f, 1.55f, .65f, .62f,
+                                            0, 0, 1, nullptr, false, 0, 0, spill);
+        REQUIRE(material.IsActive());
+        BeginQuads();
+        glNormal3f(.7071f, 0, .7071f);
+        glVertex3f(-.4f, -.4f, 0);
+        glVertex3f(.4f, -.4f, 0);
+        glVertex3f(.4f, .4f, 0);
+        glVertex3f(-.4f, .4f, 0);
+        RenderEnd();
+        return Red(32, 32);
+    };
+    int const nearSide = panel(2);
+    int const farSide = panel(-2);
+    CHECK(nearSide > farSide + 12);
+    CHECK(panel(8) < nearSide);
+    CHECK(panel(12) == farSide);
+    CHECK(panel(30) == farSide);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+TEST_CASE("Legacy view keeps the fixed headlamps separate from team lights" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    glViewport(0, 0, 64, 64);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    ProjMatrix();
+    glLoadIdentity();
+    glOrtho(1.5, 2.5, -.5, .5, -2, 2);
+    ModelMatrix();
+    glLoadIdentity();
+    gLightcycleMaterial::Scope material(1, .4f, 0, -1.45f, 1.55f, .65f, .62f);
+    REQUIRE(material.IsActive());
+    GLfloat const emissive[4] = {1, 1, 1, 1};
+    glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, emissive);
+    // The same patch is first a fixed nose panel, then a rotating wheel.
+    for (bool wheel : {false, true})
+    {
+        glMultiTexCoord3f(GL_TEXTURE1, 1, .6f, wheel ? .1f : 0.f);
+        BeginQuads();
+        glVertex3f(1.5f, -.5f, .64f);
+        glVertex3f(2.5f, -.5f, .64f);
+        glVertex3f(2.5f, .5f, .64f);
+        glVertex3f(1.5f, .5f, .64f);
+        RenderEnd();
+        for (int y : {14, 32, 49})
+        {
+            GLubyte pixel[4] = {};
+            glReadPixels(38, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+            if (wheel || y == 32)
+            {
+                CHECK(pixel[0] > 220);
+                CHECK(pixel[2] < 10);
+            }
+            else
+            {
+                CHECK(pixel[0] > 160);
+                CHECK(pixel[1] > 200);
+                CHECK(pixel[2] > 230);
+            }
+        }
+    }
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+TEST_CASE("Legacy view banks the rider while keeping contact points pinned" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    glViewport(0, 0, 64, 64);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glClearColor(0, 0, 0, 1);
+    ProjMatrix();
+    glLoadIdentity();
+    glOrtho(-.64, .64, -.64, .64, -4, 4);
+    ModelMatrix();
+    glLoadIdentity();
+    GLfloat world[16];
+    glGetFloatv(GL_MODELVIEW_MATRIX, world);
+    GLfloat const emissive[4] = {1, 1, 1, 1};
+    glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, emissive);
+    for (float bank : {-.42f, .42f})
+    {
+        // Centre the spine at pixel 32 after applying the bike's bank.
+        glLoadIdentity();
+        glTranslatef(0, 1.5f * std::sin(bank), -3);
+        glRotatef(bank * 57.29578f, 1, 0, 0);
+        gLightcycleMaterial::Scope material(1, .4f, 0, -1.45f, 1.55f, .65f, .62f, 0, 0, 1, world);
+        REQUIRE(material.IsActive());
+        glMultiTexCoord3f(GL_TEXTURE1, 1, 0, 0);
+        glMultiTexCoord1f(GL_TEXTURE3, 2);
+        for (bool pinned : {true, false})
+        {
+            glClear(GL_COLOR_BUFFER_BIT);
+            glMultiTexCoord4f(GL_TEXTURE0, 0, 0, pinned ? 0 : .154f, pinned ? 0 : .108f);
+            BeginQuads();
+            glVertex3f(-.2f, -.04f, 1.5f);
+            glVertex3f(.2f, -.04f, 1.5f);
+            glVertex3f(.2f, .04f, 1.5f);
+            glVertex3f(-.2f, .04f, 1.5f);
+            RenderEnd();
+            int const shifted = bank > 0 ? 25 : 39;
+            CHECK(Red(32, pinned ? 32 : shifted) > 200);
+            CHECK(Red(32, pinned ? shifted : 32) == 0);
+        }
+    }
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+TEST_CASE("Legacy ribbon reflection follows the floor mode on every draw" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    glViewport(0, 0, 64, 64);
+    glClearColor(0, 0, 0, 1);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    ModelMatrix();
+    glLoadIdentity();
+    glRotatef(-90, 1, 0, 0);
+    int const oldMirror = sr_floorMirror, oldDetail = sr_floorDetail;
+    auto draw = [](int detail, int mirror, float seconds = 0, bool reflection = true)
+    {
+        sr_floorMirror = mirror;
+        sr_floorDetail = detail;
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        gLightwallMaterial::Scope material;
+        material.Bind(seconds, 30, -.8f, 0, 1, 0, 1);
+        CHECK(gLightwallMaterial::IsActive());
+        float const layer = reflection ? -3.f : 0.f;
+        float const top = reflection ? -.875f : .875f;
+        BeginQuads();
+        glColor4f(1, 0, 0, 1);
+        glTexCoord4f(0, 1, layer, .875f);
+        glVertex3f(-.75f, 0, 0);
+        glTexCoord4f(1, 1, layer, .875f);
+        glVertex3f(.75f, 0, 0);
+        glTexCoord4f(1, 0, layer, .875f);
+        glVertex3f(.75f, 0, top);
+        glTexCoord4f(0, 0, layer, .875f);
+        glVertex3f(-.75f, 0, top);
+        RenderEnd();
+    };
+    draw(rFLOOR_TEXTURE, rMIRROR_OFF);
+    int const surface = Red(32, 31);
+    // The reflected light should fade smoothly, even at the brighter
+    // parts of the moving sheet. Exclude the two edge falloffs.
+    for (int x : {12, 32, 52})
+    {
+        GLubyte pixels[18 * 4] = {};
+        glReadPixels(x, 9, 1, 18, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        CHECK(InteriorPeak(pixels, 18) < 8);
+    }
+    CHECK(surface > Red(32, 18));
+    CHECK(Red(32, 18) > 0);
+    draw(rFLOOR_TEXTURE, rMIRROR_ALL);
+    CHECK(Red(32, 31) == 0);
+    draw(rFLOOR_GRID, rMIRROR_OFF);
+    CHECK(Red(32, 31) == 0);
+    draw(rFLOOR_TEXTURE, rMIRROR_OFF);
+    CHECK(Red(32, 31) == surface);
+
+    // At side-view size, light should move between different heights,
+    // not just brighten the entire column. The floor must follow both.
+    glViewport(0, 0, 192, 192);
+    auto interior = [&](float seconds, bool reflection)
+    {
+        draw(rFLOOR_TEXTURE, rMIRROR_OFF, seconds, reflection);
+        // Middle two thirds of the 84-pixel wall, mirrored about y=96.
+        std::vector<GLubyte> pixels(56 * 4);
+        glReadPixels(96, reflection ? 26 : 110, 1, 56, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        return pixels;
+    };
+    auto const early = interior(0, false), late = interior(.8f, false);
+    auto const earlyImage = interior(0, true), lateImage = interior(.8f, true);
+    int brighter = 0, dimmer = 0;
+    for (int row = 0; row < 56; ++row)
+    {
+        int const change = late[4 * row] - early[4 * row];
+        int const mirrorRow = 4 * (55 - row);
+        int const reflected = lateImage[mirrorRow] - earlyImage[mirrorRow];
+        if (std::abs(change) > 10)
+            CHECK(change * reflected > 0);
+        brighter = std::max(brighter, change);
+        dimmer = std::max(dimmer, -change);
+    }
+    CHECK(brighter > 10);
+    CHECK(dimmer > 10);
+    sr_floorMirror = oldMirror;
+    sr_floorDetail = oldDetail;
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+TEST_CASE("Legacy wheel lips catch a narrower highlight than the satin barrel" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    glViewport(0, 0, 65, 65);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    ProjMatrix();
+    glLoadIdentity();
+    glOrtho(-1, 1, -1, 1, 1, 10);
+    ModelMatrix();
+    glLoadIdentity();
+    GLfloat const key[] = {-1, 0, 0, 0};
+    glLightfv(GL_LIGHT0, GL_POSITION, key);
+    glTranslatef(0, 0, -8);
+    gLightcycleMaterial::Scope material(0, .8f, 1, -1.45f, 1.55f, .65f, .62f);
+    REQUIRE(material.IsActive());
+    glMultiTexCoord3f(GL_TEXTURE1, 1, .47f, .033f);
+    glMultiTexCoord4f(GL_TEXTURE2, .36f, .86f, .10f, 0);
+    // Compare the same point as it sweeps through the overhead strip.
+    auto patch = [](float finish, float elevation)
+    {
+        float const nz = std::sqrt((1 + elevation) * .5f);
+        glTexCoord4f(0, 0, finish, 0);
+        BeginQuads();
+        glNormal3f(std::sqrt(1 - nz * nz), 0, nz);
+        glVertex3f(-.4f, -.4f, 0);
+        glVertex3f(.4f, -.4f, 0);
+        glVertex3f(.4f, .4f, 0);
+        glVertex3f(-.4f, .4f, 0);
+        RenderEnd();
+        return Red(32, 32);
+    };
+    int const lip = patch(2, .835f);
+    int const satin = patch(1, .835f);
+    CHECK(lip > satin + 30);
+    CHECK(lip - patch(2, .91f) > satin - patch(1, .91f));
+    CHECK(patch(5, .835f) < satin);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+TEST_CASE("Legacy black fairings catch a broad reflection between the canopy strips" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    glViewport(0, 0, 65, 65);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    ProjMatrix();
+    glLoadIdentity();
+    glOrtho(-1, 1, -1, 1, 1, 10);
+    ModelMatrix();
+    glLoadIdentity();
+    GLfloat const key[] = {-1, 0, 0, 0};
+    glLightfv(GL_LIGHT0, GL_POSITION, key);
+    glTranslatef(0, 0, -8);
+    GLfloat const black[] = {0, 0, 0, 1};
+    glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE, black);
+    glMultiTexCoord1f(GL_TEXTURE1, 3);
+    glMultiTexCoord4f(GL_TEXTURE2, .32f, 0, .84f, 0);
+
+    // Rotate the arena around a fixed patch. At this elevation both
+    // directions miss the narrow lamps and the directional key light.
+    auto panel = [](float angle, float rider)
+    {
+        float const c = std::cos(angle), s = std::sin(angle);
+        float const world[] = {c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        gLightcycleMaterial::Scope material(0, .8f, 1, -1.45f, 1.55f, .65f, .62f,
+                                            0, 0, 1, world, false, 9, 10);
+        REQUIRE(material.IsActive());
+        glMultiTexCoord1f(GL_TEXTURE3, rider);
+        BeginQuads();
+        glNormal3f(.565685f, 0, .824621f);
+        glVertex3f(-.5f, -.5f, 0);
+        glVertex3f(.5f, -.5f, 0);
+        glVertex3f(.5f, .5f, 0);
+        glVertex3f(-.5f, .5f, 0);
+        RenderEnd();
+        return Red(32, 32);
+    };
+    int const dark = panel(0, 0);
+    int const lit = panel(.7854f, 0);
+    CHECK(lit > dark + 12);
+    CHECK(lit < 75);
+    CHECK(panel(.70f, 0) > dark + 8);
+    CHECK(std::abs(panel(.7854f, 1) - panel(0, 1)) <= 2);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
 #endif

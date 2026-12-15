@@ -5,8 +5,9 @@
 #ifndef DEDICATED
 namespace gLightcycleEffects
 {
-void Render(float r, float g, float b, float seconds, float speed, bool braking, float bank, float birthAge);
-void GroundLight(float r, float g, float b, float assembly);
+void Render(float r, float g, float b, float seconds, float speed, float birthAge);
+void GroundLight(float r, float g, float b, float assembly, bool braking, bool small,
+                 float speed, float bank);
 }
 #endif
 #endif

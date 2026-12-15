@@ -40,7 +40,7 @@ jobs:
           JOBS: '4'
           VERBOSE: '1'
         run: batch/test_builds.sh "${{ matrix.configuration }}"
-      - name: Check split-screen bloom on software OpenGL
+      - name: Check split-screen bloom and Legacy graphics on software OpenGL
         if: matrix.configuration == 'client_debug'
         working-directory: build/test_vs_client_debug
-        run: xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ARMAGETRON_TEST_GL=1 ./src/unit_tests --test-case="Bloom cannot*"
+        run: xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ARMAGETRON_TEST_GL=1 ./src/unit_tests --test-case="Bloom cannot*,Legacy view*,Legacy ribbon*,Legacy wheel*,Legacy black fairings*"

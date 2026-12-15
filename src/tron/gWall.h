@@ -246,7 +246,7 @@ public:
 
     // virtual void Render(const eCamera *cam);
     void RenderList(bool list, gWallRenderMode );
-    virtual void RenderNormal(const eCoord &x1,const eCoord &x2,REAL ta,REAL te,REAL r,REAL g,REAL b,REAL a, gWallRenderMode mode );
+    virtual void RenderNormal(const eCoord &x1,const eCoord &x2,REAL ta,REAL te,REAL r,REAL g,REAL b,REAL a, gWallRenderMode mode, bool tyreJoin = false );
     virtual void RenderBegin(const eCoord& x1, const eCoord& x2, REAL ta, REAL te, REAL ra, REAL rb, REAL r, REAL g, REAL b, REAL a, gWallRenderMode mode, gLightwallAttachment::Curve const* attachment = nullptr);
 #endif
 

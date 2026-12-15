@@ -73,6 +73,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "gLightcycleModel.h"
 #include "gLightcycleMaterial.h"
 #include "gLightcycleEffects.h"
+#include "gLegacyView.h"
 #include "gLightwallMaterial.h"
 #endif
 
@@ -4211,7 +4212,10 @@ void gCycleWallsDisplayListManager::RenderAll(eCamera const* camera, gCycle* cyc
 void gCycleWallsDisplayListManager::RenderEdges(eCamera const* camera, gCycle* cycle)
 {
     if (sg_blacklightVisuals && !sg_MoviePack())
+    {
+        gLightwallMaterial::BeginView();
         RenderPassWithState(camera, cycle, EdgePass);
+    }
 }
 
 void gCycleWallsDisplayListManager::RenderAll( eCamera const * camera, gCycle * cycle )
@@ -4273,7 +4277,8 @@ void gCycleWallsDisplayListManager::RenderPassWithState(eCamera const* camera, g
         eCoord emitter = cycle->PredictPosition() - facing * (modelScale * (1.5f - rearX)) +
                          eCoord(cycle->renderMotion_.VisualOffsetX(), cycle->renderMotion_.VisualOffsetY());
         flow.Bind(se_GameTime(), cycle->GetDistance() / 2.5f, emitter.x, emitter.y, facing.x, facing.y, modelScale,
-                  gLightcycleModel::RearAxle - rearX, gLightcycleModel::ModelWheelRadius(0), cycle->renderMotion_.Bank());
+                  gLightcycleModel::RearAxle - rearX, gLightcycleModel::ModelWheelRadius(0), cycle->renderMotion_.Bank(),
+                  pass == MembranePass && Walls() && (!camera || camera->RenderingMain()));
     }
     bool const premultiplied = gLightwallMaterial::IsActive();
     static bool previousPremultiplied = premultiplied;
@@ -4400,6 +4405,7 @@ void gCycle::Render(const eCamera *cam){
             p += eCoord(renderMotion_.VisualOffsetX(), renderMotion_.VisualOffsetY());
         glTranslatef(p.x,p.y,0);
         REAL const modelScale = .5f * (blacklightCycle ? sg_LightcycleScale() : 1);
+        bool const brakeLight = GetBraking() && GetBrakingReservoir() > 0;
         glScalef(modelScale, modelScale, modelScale);
 
         eCoord ske(1, modelSkew);
@@ -4420,12 +4426,39 @@ void gCycle::Render(const eCamera *cam){
         // age. First-spawn invulnerability uses a sentinel and is not an age.
         REAL const actualBirthAge = std::min(REAL(se_GameTime() + 1.25f), REAL(se_GameTime() - spawnTime_));
         REAL const visualBirthAge = renderAssembly_.Sample(se_GameTime(), actualBirthAge);
-        if (blacklightCycle && !blinking && visualBirthAge >= 0)
+        using MeshSize = gLightcycleModel::MeshSize;
+        MeshSize meshSize = MeshSize::Standard;
+        bool cycleVisible = true, lightsVisible = false;
+        if (blacklightCycle && !blinking)
+        {
+            // A headlamp can reach into the view while its bike is behind
+            // the camera. Keep that light without submitting the bike twice.
+            // The smaller box includes wheel rotation, bank and reflection.
+            gLegacyView const view;
+            constexpr float radius = gLightcycleModel::VisibilityRadius;
+            lightsVisible = !view.Outside({-7, -9, -radius}, {22, 9, radius});
+            cycleVisible = lightsVisible && !view.Outside({-radius, -radius, -radius}, {radius, radius, radius});
+            if (lightsVisible && (!cam || cam->Center() != this))
+            {
+                if (view.Small(12))
+                    meshSize = MeshSize::Distant;
+                else if (view.Small(38))
+                    meshSize = MeshSize::Small;
+                // The sport mesh retains the light channels and wheel profile
+                // for opponents covering less than about 430 pixels side-on.
+                else if (view.Small(96))
+                    meshSize = MeshSize::Sport;
+            }
+        }
+        bool const nearby = meshSize == MeshSize::Standard || meshSize == MeshSize::Sport;
+        if (lightsVisible && visualBirthAge >= 0)
         {
             if (!cam || cam->RenderingMain())
-                gLightcycleEffects::GroundLight(color_.r_, color_.g_, color_.b_, std::max(0.f, std::min(1.f, float(visualBirthAge / 1.25f))));
-            gLightcycleEffects::Render(color_.r_, color_.g_, color_.b_, se_GameTime(), Speed(),
-                                       GetBraking() != 0, renderMotion_.Bank(), visualBirthAge);
+                gLightcycleEffects::GroundLight(color_.r_, color_.g_, color_.b_,
+                                                std::max(0.f, std::min(1.f, float(visualBirthAge / 1.25f))), brakeLight, !nearby,
+                                                Speed(), renderMotion_.Bank());
+            if (meshSize != MeshSize::Distant || visualBirthAge < 1.25f || brakeLight)
+                gLightcycleEffects::Render(color_.r_, color_.g_, color_.b_, se_GameTime(), Speed(), visualBirthAge);
         }
 
         glPushMatrix();
@@ -4467,7 +4500,7 @@ void gCycle::Render(const eCamera *cam){
 
             ModelMatrix();
 
-            if ( !blinking )
+            if ( !blinking && cycleVisible )
             {
                 if (blacklightCycle)
                 {
@@ -4489,15 +4522,42 @@ void gCycle::Render(const eCamera *cam){
                         std::cerr << '\n';
                         modelViewReported = true;
                     }
+                    float const rearRadius = gLightcycleModel::ModelWheelRadius(0);
+                    float const frontRadius = gLightcycleModel::ModelWheelRadius(1);
+                    // One player-list walk per camera. Other visible bikes only
+                    // sample the camera target, avoiding a scan for each pair.
+                    gLightcycleMaterial::Bounce bounce;
+                    if (cam && nearby)
+                    {
+                        auto addLight = [&](eGameObject const* object)
+                        {
+                            auto const* other = dynamic_cast<gCycle const*>(object);
+                            if (!other || other == this || other->Grid() != Grid() || !other->Alive())
+                                return;
+                            eCoord const offset = other->PredictPosition() - PredictPosition();
+                            bounce.Add(offset.x, offset.y, other->color_.r_, other->color_.g_, other->color_.b_);
+                        };
+                        if (cam->Center() == this)
+                        {
+                            for (int i = se_PlayerNetIDs.Len() - 1; i >= 0; --i)
+                                if (se_PlayerNetIDs(i))
+                                    addLight(se_PlayerNetIDs(i)->Object());
+                        }
+                        else
+                            addLight(cam->Center());
+                    }
                     gLightcycleMaterial::Scope material(color_.r_, color_.g_, color_.b_,
-                                                        gLightcycleModel::RearAxle, gLightcycleModel::FrontAxle, gLightcycleModel::WheelRadius,
+                                                        gLightcycleModel::RearAxle, gLightcycleModel::FrontAxle,
+                                                        rearRadius, frontRadius,
                                                         se_GameTime(), std::max(REAL(0), std::min(REAL(1), Speed() / 60.f)),
-                                                        std::max(REAL(0), std::min(REAL(1), visualBirthAge / 1.25f)), cycleWorldToView);
+                                                        std::max(REAL(0), std::min(REAL(1), visualBirthAge / 1.25f)), cycleWorldToView,
+                                                        brakeLight, p.x, p.y, bounce);
                     REAL rearAngle = gLightcycleMotion::WheelAngle(GetDistance(),
-                                                                   gLightcycleModel::ModelWheelRadius(0), sg_LightcycleScale());
+                                                                   rearRadius, sg_LightcycleScale());
                     REAL frontAngle = gLightcycleMotion::WheelAngle(GetDistance(),
-                                                                    gLightcycleModel::ModelWheelRadius(1), sg_LightcycleScale());
-                    gLightcycleModel::Render(color_.r_, color_.g_, color_.b_, rearAngle, frontAngle, material.IsActive());
+                                                                    frontRadius, sg_LightcycleScale());
+                    gLightcycleModel::Render(color_.r_, color_.g_, color_.b_, rearAngle, frontAngle,
+                                             material.IsActive(), meshSize, material.RiderLean());
                 }
                 else
                 {
@@ -4887,7 +4947,7 @@ void gCycle::RenderName( const eCamera* cam ) {
 
     glPushMatrix();
     /* position sign above center of cycle */
-    glTranslatef(0.8, 0, 2.0);
+    glTranslatef(legacyModel_ ? 0.f : .8f, 0, legacyModel_ ? 2.75f : 2.f);
     glGetFloatv(GL_MODELVIEW_MATRIX, modelviewMatrix);
     glGetFloatv(GL_PROJECTION_MATRIX, projectionMatrix);
     glPopMatrix();
@@ -4952,13 +5012,23 @@ void gCycle::RenderName( const eCamera* cam ) {
         rTextField::SetBlendColor(tColor(1,1,1,alpha));
         tColoredString name;
         if(sg_displayColoredNameOverCycles)
-            this->player->AppendCycleLabel(name, color_);
+        {
+            tColor label = color_;
+            if (legacyModel_)
+            {
+                label.r_ = .24f + .76f * label.r_;
+                label.g_ = .24f + .76f * label.g_;
+                label.b_ = .24f + .76f * label.b_;
+            }
+            this->player->AppendCycleLabel(name, label);
+        }
         else
             name << this->player->GetName();
         // A white plate behind a dark name glares over the black arena; the
         // blacklight look lifts the dark colour to a readable tint instead.
         rTextField::SetDarkBackdrop(!sg_blacklightVisuals || sg_MoviePack());
-        DisplayText(0, 0, rCHEIGHT_NORMAL, name, sr_fontCycleLabel, 0, 0);
+        REAL const labelHeight = legacyModel_ && sr_screenHeight >= 720 ? .77f * rCHEIGHT_NORMAL : rCHEIGHT_NORMAL;
+        DisplayText(0, 0, labelHeight, name, sr_fontCycleLabel, 0, 0);
         rTextField::SetDarkBackdrop(true);
         rTextField::SetDefaultColor(tColor(1,1,1));
     }
