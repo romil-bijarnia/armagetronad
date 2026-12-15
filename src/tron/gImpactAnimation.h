@@ -7,7 +7,7 @@
 
 namespace gImpactAnimation
 {
-constexpr unsigned FragmentCount = 216;
+constexpr unsigned FragmentCount = 360;
 constexpr unsigned RimFragmentCount = 48;
 constexpr float Duration = 1.9f;
 inline float Hash(unsigned value)
@@ -18,9 +18,20 @@ inline float Hash(unsigned value)
 }
 struct Fragment
 {
-    float along = 0, across = 0, height = 0, sizeX = 0, sizeY = 0, sizeZ = 0, spin = 0, fade = 0;
+    struct Point
+    { float x, y, z; };
+    Point corner[5] = {};
+    float along = 0, across = 0, height = 0, spin = 0, fade = 0, glow = 0;
     bool Active() const { return fade > 0; }
 };
+
+// Only broken inlays light the glass. Their short, bright reflection
+// follows the same tip as the visible shard, including through a bounce.
+inline float ReflectedGlow(float glow, float height)
+{
+    float const heat = std::max(0.f, glow - .38f);
+    return .78f * heat / (1.f + .58f * height * height);
+}
 
 // Solve the fall and one damped rebound from age alone. The same sample
 // drives the main and reflected views, including when a replay seeks.
@@ -54,29 +65,59 @@ inline Fragment Sample(unsigned index, float age, float speed)
         return f;
     float h = Hash(index * 7 + 1), j = Hash(index * 7 + 2), k = Hash(index * 7 + 3);
     float life = .90f + .95f * Hash(index * 7 + 4);
-    bool fine = index >= 144;
+    bool fine = index >= 112;
     float delay = index < 24 ? 0.f : .015f + .065f * h;
     if (fine)
         delay += .04f + .06f * k;
+    life = std::min(life, Duration - delay);
     float t = age - delay;
     if (t < 0 || t >= life)
         return f;
     speed = std::max(0.f, std::min(70.f, speed));
-    constexpr float clearance = .025f;
-    Flight const flight = Fall(.15f + .95f * k - clearance, 1.4f + 3.0f * k, t);
+    // Separate lift from the initial height, so the shell spreads into a
+    // plume and the smallest chips rise through the larger pieces.
+    float const lift = Hash(index * 7 + 7);
+    Flight const flight = Fall(.15f + .95f * k, 1.15f + (fine ? 4.8f : 3.15f) * lift, t);
     float launch = 1 - std::exp(-flight.motionTime * 3.2f);
     // A finite impulse carries the incoming momentum, then drag slows it.
     // Pieces begin across the bike's volume behind the point of contact.
-    f.along = -.25f - 1.55f * h + launch * (speed * .085f + 1.9f * (h - .30f));
+    // Draw the impulse independently of the starting position. Reusing h
+    // makes every piece converge on one plane halfway through the burst.
+    float impulse = Hash(index * 7 + 6);
+    f.along = -.25f - 1.55f * h + launch * (speed * .085f + 2.5f * (impulse - .35f));
     f.across = (j - .5f) * .70f + (j - .5f) * launch * (3.2f + speed * .022f);
-    f.height = clearance + flight.height;
     f.fade = 1 - t / life;
-    float size = index < 24 ? .085f + .095f * Hash(index * 7 + 5) : fine ? .007f + .022f * Hash(index * 7 + 5)
-                                                                         : .018f + .050f * Hash(index * 7 + 5);
-    f.sizeX = size * (.8f + 1.8f * h);
-    f.sizeY = size * (.35f + .55f * j);
-    f.sizeZ = size * (.10f + .24f * k);
+    float const grain = Hash(index * 7 + 5);
+    // Keep the contact point fixed while the settled shard fades.
+    float const length = index < 18 ? .095f + .068f * grain : fine ? .012f + .036f * grain
+                                                                 : .045f + .061f * grain;
+    float const width = length * (.22f + .58f * Hash(index + 3401));
+    float const thickness = length * (.095f + .23f * Hash(index + 4109));
+    // Each flake has three broken edges and a shallow bevel on both sides.
+    // Keeping the two peaks inside the triangle makes all six faces convex.
+    float const tip = Hash(index + 5219) * 1.4f - .7f;
+    float const notch = Hash(index + 6217) * .7f - .35f;
+    f.corner[0] = {-length, -width, 0};
+    f.corner[1] = {length, notch * width, 0};
+    f.corner[2] = {tip * length, width, 0};
+    f.corner[3] = {tip * length / 3, notch * width / 3, thickness};
+    f.corner[4] = {tip * length / 3, notch * width / 3, -.68f * thickness};
     f.spin = index * 2.3999632f + flight.motionTime * (2.5f + 11.f * j);
+    float const roll = 6.2831853f * grain + flight.motionTime * (3.f + 13.f * impulse);
+    float const cs = std::cos(f.spin), sn = std::sin(f.spin);
+    float const cr = std::cos(roll), sr = std::sin(roll);
+    float bottom = 0;
+    for (auto& v : f.corner)
+    {
+        float const across = v.y * cr - v.z * sr;
+        v = {v.x * cs - across * sn, v.x * sn + across * cs, v.y * sr + v.z * cr};
+        bottom = std::min(bottom, v.z);
+    }
+    f.height = flight.height - bottom;
+    // Broken inlays cool more slowly than the unlit shell. The last few
+    // sparks lose their light continuously even after their first bounce.
+    float const heat = Hash(index + 7717);
+    f.glow = (.09f + .91f * heat * (.58f + .42f * heat)) * std::min(1.f, 2.3f * f.fade);
     return f;
 }
 
@@ -106,13 +147,11 @@ inline RimFragment SampleRim(unsigned index, float age, float speed, float model
     speed = std::max(0.f, std::min(70.f, speed));
     f.angle = (sector + .5f) * (6.2831853f / 12.f);
     f.radius = .607f * modelScale;
-    constexpr float clearance = .035f;
-    float const start = .72f * modelScale + f.radius * std::sin(f.angle);
-    Flight const flight = Fall(start - clearance, 1.1f + 2.1f * k, t);
+    Flight const flight = Fall(.72f * modelScale + f.radius * std::sin(f.angle), 1.1f + 2.1f * k, t);
     float launch = 1 - std::exp(-flight.motionTime * 4.f);
     f.along = ((front ? 1.55f : -1.45f) - 1.5f) * modelScale + f.radius * std::cos(f.angle) + launch * (speed * .055f + .9f * (h - .25f));
     f.across = side * .446f * modelScale + launch * (side * (.35f + .60f * j) + .25f * (h - .5f));
-    f.height = clearance + flight.height;
+    f.height = std::max(.035f, flight.height);
     f.pitch = flight.motionTime * launch * (2.f + 7.f * j) * (h > .5f ? 1.f : -1.f);
     f.roll = flight.motionTime * launch * (2.f + 6.f * k) * side;
     f.fade = 1 - t / life;

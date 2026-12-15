@@ -517,12 +517,15 @@ void gExplosion::Render(const eCamera *cam){
         clamp01(g);
         clamp01(b);
 
+        // Let the initial light run along the broken inlays on the bike,
+        // then contract to glints on the individual pieces.
+        REAL const whiteHeat = std::max(REAL(0), 1.f - age / .45f);
         // A very short, local ion flash replaces the arena-spanning spokes.
         // World-space planes also work under the mirrored scene transform.
         if (age < .30f)
         {
             REAL fade = 1 - age / .30f;
-            REAL radius = .18f + .95f * (1 - std::exp(-age * 17.f));
+            REAL radius = .36f + 1.17f * (1 - std::exp(-age * 17.f));
             for (int plane = 0; plane < 3; ++plane)
             {
                 BeginTriangleFan();
@@ -541,44 +544,47 @@ void gExplosion::Render(const eCamera *cam){
             }
         }
 
-        // The upright contact front expands across the struck wall before the
-        // shell fragments disperse. The floor pass reflects this same geometry.
+        // Feather both sides of each pulse. A hard inside edge reads as
+        // a dark disc when the camera faces the wall head-on.
+        auto pulse = [&](bool upright, REAL radius, REAL outer, REAL strength)
+        {
+            REAL const white = upright ? .50f : .30f;
+            for (REAL width : {REAL(-.42f), outer})
+            {
+                REAL const edge = std::max(REAL(0), radius + width);
+                BeginTriangleStrip();
+                for (int i = 0; i <= 64; ++i)
+                {
+                    REAL const angle = i * (6.2831853f / 64);
+                    REAL const c = std::cos(angle), s = std::sin(angle);
+                    auto point = [&](REAL distance)
+                    {
+                        if (upright)
+                            glVertex3f(pos.x - impactDirection_.y * distance * c,
+                                       pos.y + impactDirection_.x * distance * c, .55f + distance * s);
+                        else
+                            glVertex3f(pos.x + distance * c, pos.y + distance * s, .022f);
+                    };
+                    glColor4f(r + (1 - r) * white, g + (1 - g) * white, b + (1 - b) * white, strength);
+                    point(radius);
+                    glColor4f(r, g, b, 0);
+                    point(edge);
+                }
+                RenderEnd();
+            }
+        };
         if (age < .42f)
         {
-            REAL u = age / .42f, radius = .12f + 1.85f * std::sqrt(u);
-            REAL fade = (1 - u) * (1 - u);
-            eCoord side(-impactDirection_.y, impactDirection_.x);
-            BeginTriangleStrip();
-            for (int i = 0; i <= 96; ++i)
-            {
-                REAL a = i * (6.2831853f / 96), c = std::cos(a), s = std::sin(a);
-                glColor4f(r * .5f + .5f, g * .5f + .5f, b * .5f + .5f, .60f * fade);
-                glVertex3f(pos.x + side.x * radius * c, pos.y + side.y * radius * c, .55f + radius * s);
-                glColor4f(r, g, b, 0);
-                glVertex3f(pos.x + side.x * (radius + .16f) * c, pos.y + side.y * (radius + .16f) * c, .55f + (radius + .16f) * s);
-            }
-            RenderEnd();
+            REAL const u = age / .42f;
+            pulse(true, .12f + 1.85f * std::sqrt(u), .18f, .32f * (1 - u) * (1 - u));
         }
-
-        // A shallow optical shock front spreads across the glass, then gives
-        // way to the fragments. Its radius never represents collision damage.
         if (age < .52f)
         {
-            REAL u = age / .52f, fade = (1 - u) * (1 - u);
-            REAL radius = .16f + 2.6f * std::sqrt(u);
-            BeginTriangleStrip();
-            for (int i = 0; i <= 80; ++i)
-            {
-                REAL a = i * (6.2831853f / 80), c = std::cos(a), s = std::sin(a);
-                glColor4f(r * .7f + .3f, g * .7f + .3f, b * .7f + .3f, .40f * fade);
-                glVertex3f(pos.x + radius * c, pos.y + radius * s, .022f);
-                glColor4f(r, g, b, 0);
-                glVertex3f(pos.x + (radius + .09f + .14f * u) * c, pos.y + (radius + .09f + .14f * u) * s, .022f);
-            }
-            RenderEnd();
+            REAL const u = age / .52f;
+            pulse(false, .16f + 2.6f * std::sqrt(u), .09f + .14f * u, .25f * (1 - u) * (1 - u));
         }
 
-        // The body breaks into solid, tumbling facets rather than long rays.
+        // The body breaks into solid, tumbling facets.
         // Hashes are local constants: adding a visual never advances game RNG.
         // Sampling from absolute age makes both render passes and all FPS agree.
         eCoord heading = impactDirection_;
@@ -621,46 +627,69 @@ void gExplosion::Render(const eCamera *cam){
                        pos.y + heading.y * forward + heading.x * across,
                        std::max(REAL(.012f), REAL(piece.height + up)));
         };
-        struct Fragment
+        struct Shard
         {
-            REAL x, y, z, sizeX, sizeY, sizeZ, cs, sn, fade;
-            unsigned index;
+            REAL x, y;
+            gImpactAnimation::Fragment shape;
         } fragments[gImpactAnimation::FragmentCount];
         unsigned fragmentCount = 0;
         for (unsigned i = 0; i < gImpactAnimation::FragmentCount; ++i)
         {
-            gImpactAnimation::Fragment f = gImpactAnimation::Sample(i, age, impactSpeed_);
+            auto const f = gImpactAnimation::Sample(i, age, impactSpeed_);
             if (!f.Active())
                 continue;
-            REAL x = pos.x + heading.x * f.along - heading.y * f.across;
-            REAL y = pos.y + heading.y * f.along + heading.x * f.across;
-            fragments[fragmentCount++] = {x, y, f.height, f.sizeX, f.sizeY, f.sizeZ,
-                                          std::cos(f.spin), std::sin(f.spin), f.fade, i};
+            fragments[fragmentCount++] = {pos.x + heading.x * f.along - heading.y * f.across,
+                                          pos.y + heading.y * f.along + heading.x * f.across, f};
         }
-        // All six faces wind outwards. The renderer already reverses its front
-        // face for the mirrored floor pass, so the same solid mesh works there.
-        static float const corners[8][3] = {
-            {-1, -1, -1}, {1, -1, -1}, {1, 1, -1}, {-1, 1, -1}, {-1, -1, 1}, {1, -1, 1}, {1, 1, 1}, {-1, 1, 1}};
-        static unsigned const faces[6][4] = {
-            {0, 4, 7, 3}, {1, 2, 6, 5}, {0, 1, 5, 4}, {3, 7, 6, 2}, {4, 5, 6, 7}, {0, 3, 2, 1}};
-        static float const normals[6][3] = {
-            {-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, -1}};
-        static unsigned const edges[12][2] = {
-            {0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
-        auto rotate = [](Fragment const& piece, float a, float c, float d, REAL& x, REAL& y, REAL& z)
+        // The brightest shell pieces cast light onto the track. Spread the
+        // footprint as the piece rises, conserving its integrated intensity.
+        static float const ring[8][2] = {
+            {1, 0}, {.707f, .707f}, {0, 1}, {-.707f, .707f}, {-1, 0}, {-.707f, -.707f}, {0, -1}, {.707f, -.707f}};
+        bool const localImage = sr_alphaBlend && !sr_floorMirror && sr_floorDetail == rFLOOR_TEXTURE;
+        BeginTriangles();
+        for (unsigned i = 0; i < fragmentCount; ++i)
         {
-            REAL v = c * piece.cs - d * piece.sn;
-            x = a * piece.cs - v * piece.sn;
-            y = a * piece.sn + v * piece.cs;
-            z = c * piece.sn + d * piece.cs;
-        };
-        auto vertex = [&](Fragment const& piece, unsigned corner)
+            auto const& piece = fragments[i];
+            if (localImage)
+            {
+                // A dim image of the actual tumbling triangular face. Full
+                // scene mirrors already show these pieces below the floor.
+                auto const& shard = piece.shape;
+                float const energy = gImpactAnimation::ReflectedGlow(shard.glow, shard.height);
+                if (energy > 0)
+                {
+                    glColor4f(r, g, b, energy);
+                    for (unsigned k : {0u, 1u, 2u})
+                    {
+                        auto const& v = shard.corner[k];
+                        glVertex3f(piece.x + v.x, piece.y + v.y, -shard.height - v.z);
+                    }
+                }
+            }
+            REAL const heat = std::max(0.f, piece.shape.glow - .68f);
+            if (heat <= 0)
+                continue;
+            REAL const radius = .61f + .71f * piece.shape.height;
+            REAL const power = (.20f + .10f * whiteHeat) * heat / (radius * radius);
+            for (int k = 0; k < 8; ++k)
+            {
+                glColor4f(r, g, b, power);
+                glVertex3f(piece.x, piece.y, .016f);
+                glColor4f(r, g, b, 0);
+                for (int end = k; end <= k + 1; ++end)
+                    glVertex3f(piece.x + radius * ring[end % 8][0], piece.y + radius * ring[end % 8][1], .016f);
+            }
+        }
+        RenderEnd();
+        auto vertex = [](Shard const& piece, unsigned corner)
         {
-            REAL x, y, z;
-            rotate(piece, corners[corner][0] * piece.sizeX, corners[corner][1] * piece.sizeY,
-                   corners[corner][2] * piece.sizeZ, x, y, z);
-            glVertex3f(piece.x + x, piece.y + y, piece.z + z);
+            auto const& v = piece.shape.corner[corner];
+            glVertex3f(piece.x + v.x, piece.y + v.y, piece.shape.height + v.z);
         };
+        // The two shallow caps share a triangular perimeter. Reverse the
+        // winding on the underside so the same shape works in the mirror.
+        static unsigned const faces[6][3] = {
+            {0, 1, 3}, {1, 2, 3}, {2, 0, 3}, {1, 0, 4}, {2, 1, 4}, {0, 2, 4}};
         glDisable(GL_BLEND);
         glEnable(GL_CULL_FACE);
         glCullFace(GL_BACK);
@@ -671,23 +700,34 @@ void gExplosion::Render(const eCamera *cam){
         // depth testing and cannot shine through the back of an opaque fragment.
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(1.f, 1.f);
-        BeginQuads();
+        BeginTriangles();
         for (unsigned i = 0; i < fragmentCount; ++i)
         {
-            Fragment const& piece = fragments[i];
-            for (unsigned face = 0; face < 6; ++face)
+            auto const& piece = fragments[i];
+            auto const& shard = piece.shape;
+            for (auto const& face : faces)
             {
-                REAL nx, ny, nz;
-                rotate(piece, normals[face][0], normals[face][1], normals[face][2], nx, ny, nz);
-                REAL key = std::max(REAL(0), REAL(nx * .45f - ny * .32f + nz * .83f));
-                REAL fill = std::max(REAL(0), REAL(-nx * .64f + ny * .31f + nz * .70f));
-                REAL shade = (.22f + .65f * key + .18f * fill) * (.35f + .65f * piece.fade);
-                REAL ember = (piece.index % 5 == 0 ? .65f : .18f) * piece.fade;
-                glColor4f((.055f + r * (.09f + ember)) * shade,
-                          (.065f + g * (.09f + ember)) * shade,
-                          (.080f + b * (.09f + ember)) * shade, 1);
-                for (unsigned corner = 0; corner < 4; ++corner)
-                    vertex(piece, faces[face][corner]);
+                auto const& a = shard.corner[face[0]];
+                auto const& c = shard.corner[face[1]];
+                auto const& d = shard.corner[face[2]];
+                float const ux = c.x - a.x, uy = c.y - a.y, uz = c.z - a.z;
+                float const vx = d.x - a.x, vy = d.y - a.y, vz = d.z - a.z;
+                float const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+                float const inv = 1.f / std::sqrt(std::max(1e-24f, nx * nx + ny * ny + nz * nz));
+                float const key = std::max(0.f, (nx * .45f - ny * .32f + nz * .83f) * inv);
+                float const fill = std::max(0.f, (-nx * .64f + ny * .31f + nz * .70f) * inv);
+                float const shade = (.16f + .60f * key + .24f * fill) * shard.fade;
+                // A bevel briefly catches a cool reflection as it turns.
+                // The fracture itself retains the bike colour as it cools.
+                float const specular = key * key * key * key;
+                float const glint = specular * specular * .67f * shard.fade
+                                  + whiteHeat * shard.glow * shard.glow * .93f;
+                float const light = (.37f + .71f * key + .15f * fill) * shard.glow;
+                glColor4f(.05f * shade + r * light + .71f * glint,
+                          .09f * shade + g * light + .90f * glint,
+                          .13f * shade + b * light + glint, 1);
+                for (unsigned corner : face)
+                    vertex(piece, corner);
             }
         }
         RenderEnd();
@@ -714,7 +754,8 @@ void gExplosion::Render(const eCamera *cam){
                     rimVertex(i, section + 1, -width, side * depth);
                     rimVertex(i, section + 1, width, side * depth);
                     rimVertex(i, section, width, side * depth);
-                    glColor4f(.035f, .046f, .055f, 1);
+                    REAL const rimLight = .38f * piece.fade;
+                    glColor4f(.035f + r * rimLight, .046f + g * rimLight, .055f + b * rimLight, 1);
                     rimVertex(i, section, side * width, -depth);
                     rimVertex(i, section + 1, side * width, -depth);
                     rimVertex(i, section + 1, side * width, depth);
@@ -744,7 +785,7 @@ void gExplosion::Render(const eCamera *cam){
             auto const& piece = rims[i];
             if (!piece.Active())
                 continue;
-            REAL fade = piece.fade * piece.fade;
+            REAL fade = piece.fade;
             for (int glow = 0; glow < 2; ++glow)
             {
                 REAL width = (glow ? .025f : .075f) * modelScale;
@@ -765,19 +806,54 @@ void gExplosion::Render(const eCamera *cam){
             }
         }
         RenderEnd();
+        // Soft light around the hottest tips follows their exact 3D positions.
+        // A single batch of camera-facing fans keeps the halo local, even
+        // when the projected edges become smaller than one pixel.
+        GLfloat view[16];
+        glGetFloatv(GL_MODELVIEW_MATRIX, view);
+        REAL disk[8][3];
+        for (int k = 0; k < 8; ++k)
+            for (int axis = 0; axis < 3; ++axis)
+                disk[k][axis] = view[4 * axis] * ring[k][0] + view[4 * axis + 1] * ring[k][1];
+        BeginTriangles();
+        for (unsigned i = 0; i < fragmentCount; ++i)
+        {
+            auto const& piece = fragments[i];
+            auto const& shard = piece.shape;
+            if (shard.glow < .56f)
+                continue;
+            auto const& tip = shard.corner[1];
+            REAL const x = piece.x + tip.x, y = piece.y + tip.y, z = shard.height + tip.z;
+            REAL const heat = (shard.glow - .56f) / .44f;
+            REAL const radius = .048f + (.11f + .065f * whiteHeat) * heat;
+            for (int k = 0; k < 8; ++k)
+            {
+                REAL const hot = .16f + .71f * whiteHeat;
+                glColor4f(r + (1 - r) * hot, g + (1 - g) * hot, b + (1 - b) * hot, .76f * heat);
+                glVertex3f(x, y, z);
+                glColor4f(r, g, b, 0);
+                for (int corner : {k, (k + 1) % 8})
+                {
+                    auto const& v = disk[corner];
+                    glVertex3f(x + radius * v[0], y + radius * v[1], std::max(REAL(.012f), z + radius * v[2]));
+                }
+            }
+        }
+        RenderEnd();
+        // A single glowing cut tapers into two tips.
         BeginLines();
         for (unsigned i = 0; i < fragmentCount; ++i)
         {
-            Fragment const& piece = fragments[i];
-            REAL fade = piece.fade * piece.fade;
-            for (unsigned edge = 0; edge < 12; ++edge)
+            auto const& piece = fragments[i];
+            auto const& shard = piece.shape;
+            float const glint = shard.glow * shard.glow;
+            float const hot = .12f + .70f * glint;
+            for (unsigned tip : {0u, 2u})
             {
-                bool glint = piece.index % 7 == 0 && edge == piece.index % 12;
-                REAL hot = glint ? .70f : .12f;
-                glColor4f(r + (1 - r) * hot, g + (1 - g) * hot, b + (1 - b) * hot,
-                          (glint ? .85f : .38f) * fade);
-                vertex(piece, edges[edge][0]);
-                vertex(piece, edges[edge][1]);
+                glColor4f(r + (1 - r) * hot, g + (1 - g) * hot, b + (1 - b) * hot, shard.glow);
+                vertex(piece, 1);
+                glColor4f(r, g, b, (tip ? .06f : .55f) * shard.glow);
+                vertex(piece, tip);
             }
         }
         RenderEnd();

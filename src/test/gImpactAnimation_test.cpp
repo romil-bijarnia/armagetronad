@@ -62,6 +62,36 @@ TEST_CASE("Impact debris travels forward, settles and disappears")
     }
 }
 
+TEST_CASE("Rotated impact shards stay above the floor and cast fading reflections")
+{
+    bool touched = false, reflected = false;
+    for (unsigned i = 0; i < FragmentCount; ++i)
+    {
+        for (unsigned step = 0; step < 60; ++step)
+        {
+            auto const shard = Sample(i, Duration * step / 60, 20);
+            if (!shard.Active())
+                continue;
+            for (auto const& corner : shard.corner)
+            {
+                float const height = shard.height + corner.z;
+                REQUIRE(height >= 0);
+                touched |= height == 0;
+            }
+            float const image = ReflectedGlow(shard.glow, shard.height);
+            if (image > 0)
+            {
+                reflected = true;
+                CHECK(image < shard.glow);
+                CHECK(ReflectedGlow(shard.glow, shard.height + 1) < image);
+                CHECK(ReflectedGlow(shard.glow * .5f, shard.height) < image);
+            }
+        }
+    }
+    CHECK(touched);
+    CHECK(reflected);
+}
+
 TEST_CASE("Invalid impact inputs produce no visible debris")
 {
     // Test the index after delayed fragments would have launched.

@@ -129,6 +129,8 @@ The impact tests check how far debris travels and whether it settles and fades, 
 
 The stadium buffer test verifies caller buffer bindings, repeated draws and image equality after rebuilding GPU resources. The Legacy view tests check single-sample coverage at a rotating silhouette, reversed winding in a mirror, and the final triangle across the G15C submission boundary for both client indices and buffer offsets.
 
+The impact tests check rotated ground contact and the falloff of reflected light as debris rises and cools.
+
 ## Notes from Humans
 ### MAIN GUARDRAIL: The AI Agents keep out of this section.
 
