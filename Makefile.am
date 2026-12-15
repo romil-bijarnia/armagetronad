@@ -16,8 +16,8 @@ include $(top_srcdir)/Makefile.manual
 EXTRA_DIST = README.md README-DEVELOPER README-Subversion README-SDL \
 armagetron.kdevelop armagetron.kdevelop.pcs armagetron.kdevses tron.ico \
 models sound textures bootstrap.sh music \
-art/lightcycle-authored/lightcycle.blend art/lightcycle-authored/export_game.py \
-art/lightcycle-authored/CREDITS.md art/lightcycle-authored/source/original.blend \
+art/lightcycle-authored/lightcycle.blend art/lightcycle-authored/export_game.py art/lightcycle-authored/export_lods.py \
+art/lightcycle-authored/rider.py art/lightcycle-authored/CREDITS.md art/lightcycle-authored/source/original.blend \
 art/lightcycle-authored/source/BLENDSWAP_LICENSE.txt \
 acinclude.d/accustomdir.m4 acinclude.d/ax_boost_base.m4 acinclude.d/ax_boost_system.m4 acinclude.d/ax_boost_thread.m4\
 acinclude.d/ax_cxx_have_align.m4\
@@ -122,6 +122,7 @@ nobase_music_DATA=music/titletrack.ogg  music/when.ogg music/doIknowyou.ogg\
 
 
 nobase_model_DATA=models/cycle_body.mod models/cycle_front.mod models/cycle_rear.mod \
+	models/lightcycle-sport.bin models/lightcycle-race.bin models/lightcycle-distant.bin \
 	models/lightcycle-authored.bin models/lightcycle-CREDITS.txt models/lightcycle-LICENSE.txt
 endif
 

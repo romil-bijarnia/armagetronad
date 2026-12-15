@@ -60,3 +60,7 @@ The model system allows for complex 3D visual elements beyond the basic game geo
 ## Authored Legacy model
 
 `lightcycle-authored.bin` is a bounded LCMESH1 export with separate wheel groups and optical coverage. Retain `lightcycle-CREDITS.txt` and `lightcycle-LICENSE.txt` when distributing it. Editable Blender sources and the exporter are in `art/lightcycle-authored/`. Code remains GPL; the authored model is CC BY 3.0.
+
+Run the Blender export with `rider.py` and `export_lods.py` beside the exporter. Group 3 stores the visor flag, distance to trim, lateral travel and roll in the four optical coordinates. Regenerate every detail variant after changing the rider so contacts and seams remain aligned.
+
+Run `art/lightcycle-authored/export_lods.py` with NumPy and meshoptimizer 0.2.30a0 to rebuild `lightcycle-sport.bin`, `lightcycle-race.bin` and `lightcycle-distant.bin` from the authored mesh. Keep the axle centres and nonempty material slots identical. Each tyre, rim and hub shares its edge samples across the adjacent surfaces. On wheel groups only, optical Z stores a constant finish per triangle. The IDs are 0 for the light guide, 1 for the satin bore, 2 for titanium, 3 for carbon, 4 for tread and 5 for the inner seat. Regenerate the rear profile and both axle heights with the full model. Package all four models with the original credit and licence.

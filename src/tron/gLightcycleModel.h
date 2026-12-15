@@ -8,6 +8,7 @@ namespace gLightcycleModel
 constexpr float RearAxle = -1.45f;
 constexpr float FrontAxle = 1.55f;
 constexpr float WheelRadius = .72f;
+constexpr float VisibilityRadius = 3.f;
 #ifndef DEDICATED
 bool AuthoredAvailable();
 float RearEmitterX();

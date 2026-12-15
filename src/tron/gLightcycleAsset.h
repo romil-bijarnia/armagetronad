@@ -2,6 +2,7 @@
 // paths are embedded in the asset. GPL version 2 or later, like the renderer.
 #ifndef ARMAGETRON_LIGHTCYCLE_ASSET_H
 #define ARMAGETRON_LIGHTCYCLE_ASSET_H
+#include <algorithm>
 #include <array>
 #include <vector>
 #include <istream>
@@ -21,6 +22,29 @@ struct Asset
     std::array<std::array<std::vector<Vertex>, 10>, 4> parts;
     std::array<std::array<float, 3>, 2> centres;
 };
+// The original export has a small clearance under the tyres. Extend only
+// the tread towards the floor, leaving the inner edge on the illuminated rim.
+inline void FitTread(std::vector<Vertex>& tread, float axleHeight)
+{
+    float inner = axleHeight, outer = 0;
+    for (auto const& vertex : tread)
+    {
+        float r = std::hypot(vertex.position[0], vertex.position[2]);
+        inner = std::min(inner, r);
+        outer = std::max(outer, r);
+    }
+    if (outer - inner < .001f || axleHeight <= outer || axleHeight > outer * 1.05f)
+        return;
+    for (auto& vertex : tread)
+    {
+        float r = std::hypot(vertex.position[0], vertex.position[2]);
+        if (r <= inner)
+            continue;
+        float scale = 1 + (axleHeight - outer) * (r - inner) / (r * (outer - inner));
+        vertex.position[0] *= scale;
+        vertex.position[2] *= scale;
+    }
+}
 inline bool Word(std::istream& in, std::uint32_t& value)
 {
     unsigned char bytes[4];
