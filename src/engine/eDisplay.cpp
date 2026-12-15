@@ -49,6 +49,8 @@ static tSettingItem<REAL> f_soft("FLOOR_REFLECTION_SOFTNESS", sr_floorReflection
 #include "eCamera.h"
 #include "eSensor.h"
 #include "rScreen.h"
+#include "rFixedFrame.h"
+#include "eFloorCoverage.h"
 #include "rRender.h"
 #include "eWall.h"
 #include "eAdvWall.h"
@@ -151,22 +153,27 @@ bool se_PrepareFloorReflection()
         "varying vec4 eyePosition;\n"
         "varying vec3 floorNormal;\n"
         "float inlay(float d, float radius) {\n"
-        "    float aa = max(fwidth(d), 0.008);\n"
+        "    float aa = max(fwidth(d), 0.0002);\n"
         "    float lo = max(d - aa * 0.5, -radius);\n"
         "    float hi = min(d + aa * 0.5, radius);\n"
         "    return max(hi - lo, 0.0) / aa;\n"
         "}\n"
-        "float gridLines(vec2 distance, vec2 footprint, float radius) {\n"
-        // Differentiate the world coordinate before wrapping it. At a grid
-        // seam, differentiating abs(mod(...)) can cancel and flash a thin line.
-        "    vec2 lo = max(distance - footprint * 0.5, vec2(-radius));\n"
-        "    vec2 hi = min(distance + footprint * 0.5, vec2(radius));\n"
-        "    vec2 coverage = max(hi - lo, vec2(0.0)) / footprint;\n"
-        "    return 1.0 - (1.0 - coverage.x) * (1.0 - coverage.y);\n"
-        "}\n"
         "float roundedPanel(vec2 p, vec2 size, float radius) {\n"
         "    vec2 q = abs(p) - size + radius;\n"
         "    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;\n"
+        "}\n"
+        // Express the etching in panel units. Folding around both axes gives
+        // the four central panels matching shoulders around the inset bar.
+        "float panelEdge(vec2 position) {\n"
+        "    vec2 p = abs(position);\n"
+        "    vec2 q = fract(p) - 0.5;\n"
+        "    float notch = (1.0 - smoothstep(0.395, 0.475, p.x))\n"
+        "                * (1.0 - smoothstep(0.14, 0.28, p.y));\n"
+        "    q.y -= notch * 0.048;\n"
+        "    return roundedPanel(q, vec2(0.422), 0.052);\n"
+        "}\n"
+        "float centreBar(vec2 position) {\n"
+        "    return roundedPanel(position, vec2(0.406, 0.082), 0.019);\n"
         "}\n"
         "vec3 reflectionAt(vec2 uv) {\n"
         "    return texture2D(reflectedScene, clamp(uv, reflectionViewport.xy, reflectionViewport.zw)).rgb;\n"
@@ -182,53 +189,40 @@ bool se_PrepareFloorReflection()
         "    vec3 surface = texture2DProj(floorTexture, gl_TexCoord[0]).rgb * gl_Color.rgb;\n"
         // Projective coordinates remain valid on the homogeneous infinity plane.
         // All inlays are fixed to the floor; camera motion never drags the pattern.
-        "    vec2 world = gl_TexCoord[0].xy / gl_TexCoord[0].w * gridWorld;\n"
+        "    vec2 world = gl_TexCoord[0].xy / max(gl_TexCoord[0].w, 0.000001) * gridWorld;\n"
         "    vec2 center = (arenaBounds.xy + arenaBounds.zw) * 0.5;\n"
-        "    vec2 halfArena = max((arenaBounds.zw - arenaBounds.xy) * 0.5, vec2(2.0));\n"
-        "    float rail = 0.0;\n"
-        "    for (int i = 0; i < 3; ++i) {\n"
-        "        vec2 size = max(halfArena - vec2(4.5 + float(i) * 2.8), vec2(1.0));\n"
-        "        float d = roundedPanel(world - center, size, min(8.0, min(size.x, size.y) * 0.25));\n"
-        "        rail += inlay(d, i == 0 ? 0.11 : 0.040) * (i == 0 ? 1.0 : 0.38);\n"
-        "    }\n"
-        // Keep the grid anchored to the arena, including off-centre maps.
-        // Integrate each line over the pixel before adding its wider glow.
-        "    vec2 layout = world - center;\n"
-        "    float spacing = max(gridWorld, 4.0);\n"
-        "    vec2 major = abs(mod(layout + spacing * 0.5, spacing) - spacing * 0.5);\n"
-        "    vec2 minor = abs(mod(layout + spacing * 0.125, spacing * 0.25) - spacing * 0.125);\n"
-        "    vec2 footprint = max(fwidth(world), vec2(0.008));\n"
-        "    float panels = gridLines(major, footprint, 0.045);\n"
-        "    float subdivisions = gridLines(minor, footprint, 0.018);\n"
-        "    float junctions = inlay(major.x, 0.025) * (1.0 - smoothstep(0.40, 0.70, major.y));\n"
-        "    junctions += inlay(major.y, 0.025) * (1.0 - smoothstep(0.40, 0.70, major.x));\n"
-        "    float distanceFade = 1.0 - smoothstep(90.0, 280.0, distance);\n"
-        "    float grid = panels * 0.48 + subdivisions * 0.15 + junctions * 0.75;\n"
-        "    vec2 panelIndex = floor((layout + spacing * 0.5) / spacing);\n"
-        "    float panelShade = fract(sin(dot(panelIndex, vec2(127.1, 311.7))) * 43758.5453);\n"
-        // Broad panel variation is stable in world space. Fade it before a tile
-        // becomes subpixel, preserving a quiet surface through camera movement.
-        "    float panelResolved = 1.0 - smoothstep(spacing * 0.20, spacing * 0.65, max(footprint.x, footprint.y));\n"
-        "    panelShade = mix(0.5, panelShade, panelResolved);\n"
-        "    float roughness = 0.72 + panelShade * 0.28;\n"
-        "    float roomLight = 1.0 - smoothstep(0.0, 1.4, length(layout / halfArena));\n"
-        "    surface = surface * 0.23 + vec3(0.032, 0.055, 0.084) * (0.72 + panelShade * 0.28);\n"
-        "    surface += vec3(0.009, 0.016, 0.024) * roomLight;\n"
-        "    surface *= 1.0 - subdivisions * 0.24;\n"
-        "    float bevel = gridLines(abs(minor - vec2(0.075)), footprint, 0.035);\n"
-        "    surface += vec3(0.012, 0.025, 0.034) * bevel;\n"
-        "    vec2 circuitLayout = layout;\n"
-        "    circuitLayout.x += mod(floor((layout.y + 36.0) / 72.0), 2.0) * 40.0;\n"
-        "    vec2 cell = mod(circuitLayout + vec2(40.0, 36.0), vec2(80.0, 72.0)) - vec2(40.0, 36.0);\n"
-        "    float circuit = roundedPanel(cell, vec2(30.0, 25.0), 8.0);\n"
-        "    float inner = roundedPanel(cell, vec2(22.0, 17.0), 5.0);\n"
-        "    float routes = inlay(circuit, 0.11) + 0.30 * inlay(circuit + 0.75, 0.035);\n"
-        "    routes += 0.38 * inlay(inner, 0.045);\n"
-        "    float spill = exp(-abs(circuit) * 1.6) * 0.13 + gridLines(major, footprint, 0.24) * 0.04;\n"
-        "    vec3 emission = vec3(0.20, 0.66, 0.91) * (rail + grid * 0.75 + routes * 0.84) * distanceFade;\n"
-        "    emission += vec3(0.06, 0.42, 0.86) * spill * distanceFade * panelResolved;\n"
-        "    float air = 1.0 - exp(-distance * 0.003);\n"
-        "    surface = mix(surface, vec3(0.074, 0.134, 0.195), air * 0.62);\n"
+        // Keep the camera ray in world axes. Its refracted direction gives
+        // the two submerged etchings a stable offset as the camera turns.
+        "    float pitch = max(gridWorld, 4.0);\n"
+        "    vec2 layout = (world - center) / pitch;\n"
+        "    vec2 ray = (eyePosition.xyz * mat3(gl_ModelViewMatrix)).xy;\n"
+        "    ray /= max(length(eyePosition.xyz), 0.00001);\n"
+        "    vec2 shift = ray * (0.117 * inversesqrt(1.25 + cosine * cosine));\n"
+        "    float panel = panelEdge(layout);\n"
+        "    float below = panelEdge(layout + shift);\n"
+        "    float deep = panelEdge(layout + shift * 2.0);\n"
+        "    float face = 1.0 - smoothstep(0.93, 1.05, max(abs(layout.x), abs(layout.y)));\n"
+        "    float mark = centreBar(layout);\n"
+        "    float line = inlay(panel, 0.0047);\n"
+        "    float joint = inlay(mark, 0.0050);\n"
+        "    float halo = exp2(-abs(panel) * 52.0) + exp2(-abs(mark) * 58.0);\n"
+        "    float upper = max(line, joint);\n"
+        "    float under = inlay(below, 0.0035);\n"
+        "    float lower = inlay(deep, 0.0030);\n"
+        "    float angle = smoothstep(0.045, 0.74, cosine);\n"
+        "    float footprint = max(fwidth(layout.x), fwidth(layout.y));\n"
+        "    float resolved = 1.0 - smoothstep(0.03, 0.25, footprint);\n"
+        "    float edge = 1.0 - smoothstep(0.008, 0.032, abs(panel));\n"
+        "    float roughness = 0.56 + 0.23 * edge;\n"
+        "    float air = 1.0 - exp(-distance * 0.0025);\n"
+        "    surface = surface * 0.095 + vec3(0.017, 0.020, 0.032);\n"
+        "    surface += vec3(0.013, 0.027, 0.032) * edge;\n"
+        "    surface = mix(surface, vec3(0.053, 0.092, 0.130), air * 0.64);\n"
+        "    vec3 tint = mix(vec3(0.112, 0.315, 0.341), vec3(0.203, 0.671, 0.690), face);\n"
+        "    vec3 emission = tint * (upper + halo * (0.055 + 0.083 * face));\n"
+        "    float transmission = angle * smoothstep(0.025, 0.92, cosine);\n"
+        "    emission += vec3(0.089, 0.225, 0.265) * (under + lower * 0.54) * transmission;\n"
+        "    emission *= (0.46 + 0.54 * angle) * resolved * (1.0 - air * 0.52);\n"
         "    reflected *= 1.0 - min(reflectionSoftness, 1.0) * roughness * 0.32 * (1.0 - fresnel);\n"
         "    float opacity = max(1.0 - reflected, air * 0.12);\n"
         "    if (capturedReflection > 0.5) {\n"
@@ -242,8 +236,13 @@ bool se_PrepareFloorReflection()
         "        reflection += (reflectionAt(uv + vec2(0.0, step.y)) + reflectionAt(uv - vec2(0.0, step.y))) * 0.12;\n"
         "        reflection += (reflectionAt(uv + step) + reflectionAt(uv - step)) * 0.08;\n"
         "        reflection += (reflectionAt(uv + vec2(step.x, -step.y)) + reflectionAt(uv + vec2(-step.x, step.y))) * 0.08;\n"
-        "        gl_FragColor = vec4(surface * opacity + reflection * (1.0 - opacity) + emission, 1.0);\n"
+        "        float peak = max(reflection.r, max(reflection.g, reflection.b));\n"
+        "        float clarity = smoothstep(0.04, 0.55, peak);\n"
+        "        reflection *= mix(0.66, 1.09, clarity);\n"
+        "        gl_FragColor = vec4(surface * opacity + reflection * (1.0 - opacity) + emission * (1.0 - 0.84 * clarity), 1.0);\n"
         "    } else {\n"
+        // On polished glass the reflected scene is already under this
+        // fragment. Blend directly so no full-size copy or blur is needed.
         "        gl_FragColor = vec4(surface * opacity + emission, opacity);\n"
         "    }\n"
         "}\n";
@@ -307,7 +306,7 @@ bool se_CopyFloorReflection(GLint const* viewport)
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximum);
         if (sr_screenWidth > maximum || sr_screenHeight > maximum)
             return false;
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, sr_screenWidth, sr_screenHeight, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, sr_screenWidth, sr_screenHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -320,6 +319,32 @@ bool se_CopyFloorReflection(GLint const* viewport)
         }
         se_floorReflectionWidth = sr_screenWidth;
         se_floorReflectionHeight = sr_screenHeight;
+    }
+    // The floor shader samples every tap from the untouched original image.
+    // Preserve the sky and exposed edges in the *destination* before swapping.
+    if (sr_renderHeight && !viewport[0] && !viewport[1] &&
+        viewport[2] == sr_screenWidth && viewport[3] == sr_screenHeight &&
+        !glIsEnabled(GL_SCISSOR_TEST) && !glIsEnabled(GL_STENCIL_TEST))
+    {
+        GLboolean mask[4];
+        glGetBooleanv(GL_COLOR_WRITEMASK, mask);
+        bool complete = mask[0] && mask[1] && mask[2] && mask[3];
+        for (int i = 0; i < 6 && complete; ++i)
+            complete = !glIsEnabled(GL_CLIP_PLANE0 + i);
+        if (complete)
+        {
+            GLfloat m[16], p[16];
+            glGetFloatv(GL_MODELVIEW_MATRIX, m);
+            glGetFloatv(GL_PROJECTION_MATRIX, p);
+            eRectangle const& bounds = eWallRim::GetBounds();
+            int const rows = eFloorCoverage::CoveredRows(m, p, viewport[3],
+                bounds.GetLow().x, bounds.GetLow().y, bounds.GetHigh().x, bounds.GetHigh().y);
+            if (sr_ExchangeFixedColour(se_floorReflectionTexture, viewport, rows))
+            {
+                glBindTexture(GL_TEXTURE_2D, se_floorReflectionTexture);
+                return true;
+            }
+        }
     }
     glCopyTexSubImage2D(GL_TEXTURE_2D, 0, viewport[0], viewport[1], viewport[0], viewport[1], viewport[2], viewport[3]);
     if (glGetError() != GL_NO_ERROR)
@@ -369,6 +394,12 @@ public:
         GLint viewport[4];
         glGetIntegerv(GL_VIEWPORT, viewport);
         bool captured = sr_floorReflectionSoftness > 0 && se_CopyFloorReflection(viewport);
+        if (captured)
+        {
+            // Captured reflections are already composited by the shader.
+            glDisable(GL_BLEND);
+            glDisable(GL_ALPHA_TEST);
+        }
         glUseProgram(se_floorReflectionProgram);
         glUniform1i(glGetUniformLocation(se_floorReflectionProgram, "floorTexture"), 0);
         glUniform1i(glGetUniformLocation(se_floorReflectionProgram, "reflectedScene"), 1);

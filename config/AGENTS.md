@@ -54,3 +54,7 @@ The configuration files use a custom format with `SETTING_NAME value` syntax, su
 ## Graphics profiles
 
 `graphics_classic.cfg` and `graphics_legacy.cfg` contain appearance defaults for the Display Settings selector. Keep resolution, frame limits, anti-aliasing and gameplay settings out of these presets. `GRAPHICS_PREF_*` entries persist appearance values that resource-pack settings otherwise do not save. They restore before autoexec, not after it. Older startup presets should use `GRAPHICS_STYLE_DEFAULT` to avoid replacing an explicit menu choice.
+
+Legacy defaults to Smooth, which keeps the original Custom view geometry and turn response. Chase is opt-in. The Custom camera inherits `CAMERA_CUSTOM_MOTION` from the preset. Each `CUSTOM_CAMERA_MOTION_1` through `CUSTOM_CAMERA_MOTION_4` setting accepts -1 (inherit), 0 (Standard), 1 (Smooth) or 2 (Chase).
+
+The Legacy preset reflects walls and objects directly on polished glass. Zero softness avoids the extra copy and blur. A positive saved softness still selects the filtered path. Keep the glow threshold above the floor seams so the brighter rim lights and trails remain distinct. Saved appearance choices still take precedence.

@@ -4444,7 +4444,7 @@ void gCycle::Render(const eCamera *cam){
             cycleVisible = lightsVisible && !view.Outside({-radius, -radius, -radius}, {radius, radius, radius});
             if (lightsVisible && (!cam || cam->Center() != this))
             {
-                if (view.Small(12))
+                if (view.Small(sr_fastRender ? 22 : 12))
                     meshSize = MeshSize::Distant;
                 else if (view.Small(38))
                     meshSize = MeshSize::Small;
@@ -4459,7 +4459,7 @@ void gCycle::Render(const eCamera *cam){
         {
             if (!cam || cam->RenderingMain())
                 gLightcycleEffects::GroundLight(color_.r_, color_.g_, color_.b_,
-                                                std::max(0.f, std::min(1.f, float(visualBirthAge / 1.25f))), brakeLight, !nearby,
+                                                std::max(0.f, std::min(1.f, float(visualBirthAge / 1.25f))), brakeLight, !nearby || sr_fastRender,
                                                 Speed(), renderMotion_.Bank());
             if (meshSize != MeshSize::Distant || visualBirthAge < 1.25f || brakeLight)
                 gLightcycleEffects::Render(color_.r_, color_.g_, color_.b_, se_GameTime(), Speed(), visualBirthAge);
@@ -4531,7 +4531,7 @@ void gCycle::Render(const eCamera *cam){
                     // One player-list walk per camera. Other visible bikes only
                     // sample the camera target, avoiding a scan for each pair.
                     gLightcycleMaterial::Bounce bounce;
-                    if (cam && nearby)
+                    if (cam && !sr_fastRender && nearby)
                     {
                         auto addLight = [&](eGameObject const* object)
                         {

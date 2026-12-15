@@ -113,6 +113,15 @@ extern int sr_screenWidth,sr_screenHeight;
 //! Explicit command-line capture mode: create a hidden SDL2 OpenGL window without taking focus.
 extern bool sr_hiddenWindow;
 
+//! Fixed 16:9 render height from the command line. Zero follows the SDL drawable.
+extern int sr_renderHeight;
+// Session-only uncapped modes request a smaller drawable in fullscreen.
+enum rFastRender { rFastOff, rFastLow, rFastHD };
+extern rFastRender sr_fastRender;
+//! Bypass the frame cap and swap interval for this run, independently of render quality.
+extern bool sr_uncapped;
+void sr_PresentFrame();
+
 extern bool sr_alphaBlend;
 extern bool sr_screenshotIsPlanned;
 extern bool sr_smoothShading;
@@ -170,6 +179,7 @@ extern tString gl_vendor;
 extern tString gl_renderer;
 extern tString gl_version;
 extern tString gl_extensions;
+bool sr_IsAsahiG15C();
 
 class rPerFrameTask:public tCallback{
 public:

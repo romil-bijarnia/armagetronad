@@ -437,6 +437,37 @@ private:
 
 #ifndef DEDICATED
 #if SDL_VERSION_ATLEAST(2, 0, 0)
+        if (parser.GetSwitch("--uncapped"))
+        {
+            sr_uncapped = true;
+            return true;
+        }
+#if defined(HAVE_GLEW) && SDL_VERSION_ATLEAST(2,0,1)
+        if (parser.GetSwitch("--fast-render"))
+        {
+            sr_fastRender = rFastLow;
+            sr_renderHeight = 0;
+            return true;
+        }
+        if (parser.GetSwitch("--fast-hd"))
+        {
+            sr_fastRender = rFastHD;
+            sr_renderHeight = 0;
+            return true;
+        }
+        if (parser.GetSwitch("--render-fhd"))
+        {
+            sr_fastRender = rFastOff;
+            sr_renderHeight = 1080;
+            return true;
+        }
+        if (parser.GetSwitch("--render-4k"))
+        {
+            sr_fastRender = rFastOff;
+            sr_renderHeight = 2160;
+            return true;
+        }
+#endif
         if (parser.GetSwitch("--hidden-window"))
         {
             sr_hiddenWindow = true;
@@ -487,6 +518,13 @@ private:
         s << "--videoout                   : writes a raw video stream of frames to stdout\n";
         s << "--videoout-interval <seconds>: minimum time between readbacks (0 captures every frame)\n";
 #if SDL_VERSION_ATLEAST(2, 0, 0)
+        s << "--uncapped                   : disable the frame limit and vsync for this session\n";
+#if defined(HAVE_GLEW) && SDL_VERSION_ATLEAST(2,0,1)
+        s << "--fast-hd                    : uncapped play, requesting 1280x800 in fullscreen\n";
+        s << "--fast-render                : uncapped play, requesting 864x486 in fullscreen\n";
+        s << "--render-fhd                 : render at 1920x1080 and fit the image to the window\n";
+        s << "--render-4k                  : render at 3840x2160 and fit the image to the window\n";
+#endif
         s << "--hidden-window              : render without a visible or focused window (for capture)\n";
 #endif
 #endif
@@ -642,6 +680,42 @@ static REAL sr_swapDelayFactor = .5f;
 static tConfItem< REAL > sr_swapDelayFactorCI("SWAP_LATENCY_DELAY_FACTOR", sr_swapDelayFactor );
 
 
+#if defined(HAVE_GLEW) && defined(GLEW_ARB_sync)
+static GLsync sr_previousFrame = nullptr;
+
+static void sr_ReleaseFrameFence()
+{
+    if (sr_previousFrame)
+        glDeleteSync(sr_previousFrame);
+    sr_previousFrame = nullptr;
+}
+
+// Wait on the previous scene, keeping at most one extra frame in flight.
+// The 4K Asahi renderer can overlap GPU work and CPU setup even when the
+// player keeps a frame limit. Respect latency mode, vsync and replay timing.
+static bool sr_QueueFrame()
+{
+    bool const overlap = sr_renderHeight == 2160 &&
+        rSysDep::swapOptimize_ == rSysDep::rSwap_Throughput &&
+        currentScreensetting.vSync >= ArmageTron_VSync_Off && sr_IsAsahiG15C();
+    if ((!sr_uncapped && !overlap) || tRecorder::IsRecording() || tRecorder::IsPlayingBack() ||
+        !(GLEW_VERSION_3_2 || GLEW_ARB_sync))
+        return false;
+
+    static rCallbackBeforeScreenModeChange release(&sr_ReleaseFrameFence);
+    if (sr_previousFrame)
+    {
+        GLenum const status = glClientWaitSync(sr_previousFrame, GL_SYNC_FLUSH_COMMANDS_BIT, GL_TIMEOUT_IGNORED);
+        sr_ReleaseFrameFence();
+        if (status != GL_ALREADY_SIGNALED && status != GL_CONDITION_SATISFIED)
+            return false;
+    }
+
+    sr_previousFrame = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    return sr_previousFrame != nullptr;
+}
+#endif
+
 // measures time wasted on waiting for swaps
 class rSwapTime
 {
@@ -727,6 +801,8 @@ public:
         if( reallyDoIt )
         {
 #if SDL_VERSION_ATLEAST(2,0,0)
+            if (sr_renderHeight)
+                sr_PresentFrame();
             SDL_GL_SwapWindow(sr_screen);
 #else
             SDL_GL_SwapBuffers();
@@ -814,8 +890,11 @@ public:
         {
             double start = Time();
 
-            // flush
-            glFinish();
+            // Preserve synchronous fallback for drivers without fences.
+#if defined(HAVE_GLEW) && defined(GLEW_ARB_sync)
+            if (!swap || !sr_QueueFrame())
+#endif
+                glFinish();
             ret = Time() - start;
 
             Swap(swap);
@@ -839,7 +918,7 @@ public:
     // and once just before rendering with an argument
     void Finish( bool swap = false )
     {
-        switch( rSysDep::swapOptimize_ )
+        switch (sr_fastRender ? rSysDep::rSwap_ThroughputFastest : rSysDep::swapOptimize_)
         {
         case rSysDep::rSwap_ThroughputFastest:
             Swap(swap);
@@ -1346,7 +1425,7 @@ bool sr_MotionBlur( double time, std::unique_ptr< rTextureRenderTarget > & blurT
     static double lastTime = time;
     REAL frameTime = time - lastTime;
 
-    if ( currentScreensetting.vSync == ArmageTron_VSync_MotionBlur )
+    if ( !sr_renderHeight && !sr_fastRender && currentScreensetting.vSync == ArmageTron_VSync_MotionBlur )
     {
         // use hysteresis to autodisable motion blurring if rendering gets
         // far too slow and reenable it if rendering gets fast enough again
@@ -1445,7 +1524,7 @@ static tConfItem<int> sr_maxFPSConf("MAX_FPS", sr_maxFPS,
 
 void sr_LimitFPS()
 {
-    if (sr_maxFPS > 0 && !tRecorder::IsPlayingBack())
+    if (!sr_fastRender && !sr_uncapped && sr_maxFPS > 0 && !tRecorder::IsPlayingBack())
     {
         static double last_time = 0;
 
@@ -1581,6 +1660,24 @@ void rSysDep::SwapGL(){
 
     // actiate motion blur (does not use the game state, so it's OK to call here )
     bool shouldSwap = sr_MotionBlur( time, blurTarget );
+#if defined(HAVE_GLEW) && defined(GLEW_ARB_invalidate_subdata) && defined(GLEW_VERSION_4_3)
+    // On tile-based GPUs a fence can otherwise force a full depth store.
+    // Screen captures are complete and the next frame clears depth. Keep
+    // colour intact for the swap and the fixed-size presentation blit.
+    if (shouldSwap && sr_renderHeight && (GLEW_VERSION_4_3 || GLEW_ARB_invalidate_subdata) &&
+        !glIsEnabled(GL_SCISSOR_TEST))
+    {
+        GLboolean writable = GL_FALSE;
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &writable);
+        if (writable)
+        {
+            GLint framebuffer = 0;
+            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &framebuffer);
+            GLenum const depth = framebuffer ? GL_DEPTH_ATTACHMENT : GL_DEPTH;
+            glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, 1, &depth);
+        }
+    }
+#endif
     sr_SwapTime().Finish( shouldSwap );
 
     // sr_UnlockSDL();

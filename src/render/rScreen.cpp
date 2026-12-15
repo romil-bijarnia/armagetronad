@@ -42,6 +42,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
     #ifndef DEDICATED
 // #include "../network/nNetwork.h"
     #include "rGL.h"
+    #include "rFixedFrame.h"
     #include "rSDL.h"
 
     #ifdef POWERPAK_DEB
@@ -95,6 +96,9 @@ static int default_texturemode = GL_LINEAR_MIPMAP_LINEAR;
 rDisplayListUsage sr_useDisplayLists=rDisplayList_Off;
 bool              sr_blacklistDisplayLists=false;
 bool sr_hiddenWindow = false;
+int sr_renderHeight = 0;
+rFastRender sr_fastRender = rFastOff;
+bool sr_uncapped = false;
 
 static int width[ArmageTron_Custom+2]  = {0, 320, 320, 400, 512, 640, 800, 1024	, 1280, 1280, 1280, 1600, 1680, 2048,800,320};
 static int height[ArmageTron_Custom+2] = {0, 200, 240, 300, 384, 480, 600,  768	,  800,  854, 1024, 1200, 1050, 1572,600,200};
@@ -433,6 +437,11 @@ tString gl_renderer;
 tString gl_version;
 tString gl_extensions;
 
+bool sr_IsAsahiG15C()
+{
+    return strstr(gl_renderer, "Apple M3 Max (G15C") && strstr(gl_vendor, "Mesa");
+}
+
 bool software_renderer=false;
 bool last_software_renderer=false;
 
@@ -485,6 +494,8 @@ static bool sr_SetSwapControlAuto( bool after = false )
         success = sr_SetSwapControl( 1, after );
 #endif
     }
+    else if (sr_fastRender || sr_uncapped)
+        success = sr_SetSwapControl(0, after);
     else if( rSysDep::IsBenchmark() )
     {
 #ifndef DEBUG
@@ -523,8 +534,10 @@ static void sr_SetGLAttributes( int rDepth, int gDepth, int bDepth, int zDepth )
     SDL_GL_SetAttribute( SDL_GL_DEPTH_SIZE, zDepth );
     SDL_GL_SetAttribute( SDL_GL_DOUBLEBUFFER, 1 );
 #if SDL_VERSION_ATLEAST(2, 0, 0)
-    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, currentScreensetting.multisamples > 0 ? 1 : 0);
-    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, currentScreensetting.multisamples);
+    // A scaled blit needs a single-sample destination. Keep the saved MSAA setting.
+    int const samples = (sr_renderHeight || sr_fastRender) ? 0 : currentScreensetting.multisamples;
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, samples > 0 ? 1 : 0);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, samples);
 #endif
 }
 
@@ -589,6 +602,37 @@ static int CountBits(int toCount)
     }
 
     return ret;
+}
+
+// Wayland fullscreen desktop can allocate a 5120x2880 drawable on a
+// 3840x2160 display. Request the exact game size when the compositor
+// offers it. If it doesn't, use the existing fixed target and letterbox.
+static bool sr_TryNativeWaylandFullscreen()
+{
+    if (!sr_renderHeight)
+        return false;
+    char const* driver = SDL_GetCurrentVideoDriver();
+    if (!driver || SDL_strcmp(driver, "wayland") != 0)
+        return false;
+
+    int const display = SDL_GetWindowDisplayIndex(sr_screen);
+    SDL_DisplayMode mode = {};
+    if (display < 0 || SDL_GetDesktopDisplayMode(display, &mode) != 0)
+        return false;
+
+    int const width = sr_renderHeight * 16 / 9;
+    if (mode.h != sr_renderHeight || mode.w != width)
+    {
+        SDL_DisplayMode desired = {};
+        desired.w = width;
+        desired.h = sr_renderHeight;
+        desired.refresh_rate = mode.refresh_rate;
+        if (!SDL_GetClosestDisplayMode(display, &desired, &mode) ||
+            mode.w != width || mode.h != sr_renderHeight)
+            return false;
+    }
+    return SDL_SetWindowDisplayMode(sr_screen, &mode) == 0 &&
+           SDL_SetWindowFullscreen(sr_screen, SDL_WINDOW_FULLSCREEN) == 0;
 }
 
 static bool lowlevel_sr_InitDisplay(){
@@ -675,6 +719,14 @@ static bool lowlevel_sr_InitDisplay(){
         }
     }
 
+    // Ask SDL for a real fullscreen mode, avoiding a full desktop-sized
+    // blit on the software renderer. Keep saved window and mode sizes intact.
+    if (sr_fastRender && fullscreen)
+    {
+        sr_screenWidthInPoints = sr_fastRender == rFastHD ? 1280 : 864;
+        sr_screenHeightInPoints = sr_fastRender == rFastHD ? 800 : 486;
+    }
+
     // determine layout of current screen
     SDL_Rect screenBounds;
     SDL_GetDisplayBounds(currentScreensetting.displayIndex, &screenBounds);
@@ -722,6 +774,11 @@ static bool lowlevel_sr_InitDisplay(){
 
     if (!sr_screen)
     {
+        // Keep the fixed 16:9 picture intact on taller Wayland displays
+        // when SDL can present the render buffer directly.
+        if (fullscreen && sr_renderHeight)
+            SDL_SetHintWithPriority("SDL_VIDEO_WAYLAND_MODE_SCALING", "aspect", SDL_HINT_OVERRIDE);
+
         int singleCD_R	= 5;
         int singleCD_G	= 5;
         int singleCD_B	= 5;
@@ -838,7 +895,9 @@ static bool lowlevel_sr_InitDisplay(){
         // do we need a custom display mode? if a display mode
         // is set, yes, but also if a non-default custom refresh rate
         // is set.
-        if ( sr_screenWidthInPoints + sr_screenHeightInPoints > 0 || (currentScreensetting.refreshRate != desktopMode.refresh_rate && currentScreensetting.refreshRate > 0))
+        // Fixed-size frames are presented at desktop resolution on smaller panels.
+        if ( !sr_renderHeight && (sr_screenWidthInPoints + sr_screenHeightInPoints > 0 ||
+             (currentScreensetting.refreshRate != desktopMode.refresh_rate && currentScreensetting.refreshRate > 0)))
         {
             fullscreenSuccess = false;
 
@@ -876,6 +935,8 @@ static bool lowlevel_sr_InitDisplay(){
                 // set the display mode
                 sr_screenWidthInPoints = closest->w;
                 sr_screenHeightInPoints = closest->h;
+                if (sr_fastRender && closest->w > 0 && sr_desktopHeight > 0)
+                    currentScreensetting.aspect = REAL(sr_desktopWidth) * closest->h / (REAL(sr_desktopHeight) * closest->w);
 
                 if(0 == SDL_SetWindowDisplayMode(sr_screen, closest))
                 {
@@ -898,13 +959,15 @@ static bool lowlevel_sr_InitDisplay(){
         }
         else
         {
-            // simply set fullscreen mode
-            fullscreenSuccess = (0 == SDL_SetWindowFullscreen(sr_screen, SDL_WINDOW_FULLSCREEN_DESKTOP));
+            fullscreenSuccess = sr_TryNativeWaylandFullscreen() ||
+                                SDL_SetWindowFullscreen(sr_screen, SDL_WINDOW_FULLSCREEN_DESKTOP) == 0;
         }
 
         // if desktop resolution was selected or custom mode setting failed, pick desktop mode with explicit resolution
         if(!fullscreenSuccess)
         {
+            if (sr_fastRender)
+                currentScreensetting.aspect = 1;
             sr_screenWidthInPoints = sr_desktopWidth;
             sr_screenHeightInPoints = sr_desktopHeight;
             SDL_SetWindowFullscreen(sr_screen, SDL_WINDOW_FULLSCREEN_DESKTOP);
@@ -1688,6 +1751,183 @@ void sr_ExitDisplay(){
     #endif
 }
 
+#if defined(HAVE_GLEW) && SDL_VERSION_ATLEAST(2,0,1)
+namespace
+{
+GLuint fixedFrame = 0, fixedColour = 0, fixedBuffer = 0, fixedDepth = 0;
+int drawableWidth = 0, drawableHeight = 0;
+bool fixedFailed = false;
+
+void ReleaseFixedTarget()
+{
+    if (fixedFrame)
+        glDeleteFramebuffers(1, &fixedFrame);
+    if (fixedColour)
+        glDeleteTextures(1, &fixedColour);
+    if (fixedBuffer)
+        glDeleteRenderbuffers(1, &fixedBuffer);
+    if (fixedDepth)
+        glDeleteRenderbuffers(1, &fixedDepth);
+    fixedFrame = fixedColour = fixedBuffer = fixedDepth = 0;
+    fixedFailed = false;
+}
+rCallbackBeforeScreenModeChange releaseFixedTarget(&ReleaseFixedTarget);
+
+bool CreateFixedTarget(int targetWidth, int targetHeight)
+{
+    GLint limit = 0, viewport[2] = {};
+    glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &limit);
+    glGetIntegerv(GL_MAX_VIEWPORT_DIMS, viewport);
+    if (limit < targetWidth || viewport[0] < targetWidth || viewport[1] < targetHeight)
+        return false;
+
+    glGenFramebuffers(1, &fixedFrame);
+    glBindFramebuffer(GL_FRAMEBUFFER, fixedFrame);
+    auto attach = [targetWidth, targetHeight](GLuint& buffer, GLenum format, GLenum attachment)
+    {
+        glGenRenderbuffers(1, &buffer);
+        glBindRenderbuffer(GL_RENDERBUFFER, buffer);
+        glRenderbufferStorage(GL_RENDERBUFFER, format, targetWidth, targetHeight);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, attachment, GL_RENDERBUFFER, buffer);
+    };
+    attach(fixedDepth, GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL_ATTACHMENT);
+    // Keep the original renderbuffer fallback for contexts that cannot
+    // attach a texture this large. A texture lets bloom read the finished
+    // image directly, without moving the depth or stencil attachment.
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limit);
+    if (limit >= targetWidth && limit >= targetHeight)
+    {
+        GLint bound;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+        glGenTextures(1, &fixedColour);
+        if (fixedColour)
+        {
+            glBindTexture(GL_TEXTURE_2D, fixedColour);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, targetWidth, targetHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        }
+        glBindTexture(GL_TEXTURE_2D, bound);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fixedColour, 0);
+        if (!fixedColour || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        {
+            glDeleteTextures(1, &fixedColour);
+            fixedColour = 0;
+        }
+    }
+    if (!fixedColour)
+        attach(fixedBuffer, GL_RGBA8, GL_COLOR_ATTACHMENT0);
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    return fixedFrame && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+}
+
+void UpdateFixedTarget()
+{
+    int const targetHeight = sr_renderHeight;
+    int const targetWidth = targetHeight * 16 / 9;
+    drawableWidth = sr_screenWidth;
+    drawableHeight = sr_screenHeight;
+    if (drawableWidth == targetWidth && drawableHeight == targetHeight)
+    {
+        if (fixedFrame)
+        {
+            ReleaseFixedTarget();
+            std::cerr << "Direct rendering at " << drawableWidth << 'x' << drawableHeight << '\n';
+        }
+        currentScreensetting.aspect = 1;
+        return;
+    }
+
+    // SDL queries the drawable once before GLEW is initialized.
+    if (fixedFailed || (!GLEW_VERSION_3_0 && !GLEW_ARB_framebuffer_object))
+        return;
+    if (!fixedFrame)
+    {
+        if (!CreateFixedTarget(targetWidth, targetHeight))
+        {
+            ReleaseFixedTarget();
+            fixedFailed = true;
+            std::cerr << "Requested framebuffer unavailable, using window resolution.\n";
+            return;
+        }
+        std::cerr << "Render target " << targetWidth << 'x' << targetHeight
+                  << ", drawable " << drawableWidth << 'x' << drawableHeight << '\n';
+    }
+    sr_screenWidth = targetWidth;
+    sr_screenHeight = targetHeight;
+    currentScreensetting.aspect = 1;
+}
+}
+#endif
+
+#if defined(HAVE_GLEW) && !defined(DEDICATED)
+bool sr_ExchangeFixedColour(GLuint& texture, GLint const* viewport, int preserveFromRow)
+{
+#if SDL_VERSION_ATLEAST(2,0,1)
+    if (!fixedColour || !texture || texture == fixedColour || viewport[0] || viewport[1] ||
+        viewport[2] != sr_screenWidth || viewport[3] != sr_screenHeight)
+        return false;
+    GLint draw;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+    if (GLuint(draw) != fixedFrame)
+        return false;
+
+    if (preserveFromRow <= 0 || preserveFromRow > viewport[3])
+        return false;
+    if (preserveFromRow < viewport[3])
+    {
+        GLint read;
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+        if (read != draw)
+            return false;
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, preserveFromRow, 0, preserveFromRow,
+                            viewport[2], viewport[3] - preserveFromRow);
+        if (glGetError() != GL_NO_ERROR)
+            return false;
+    }
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+    {
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fixedColour, 0);
+        return false;
+    }
+    std::swap(texture, fixedColour);
+    return true;
+#else
+    return false;
+#endif
+}
+#endif
+
+void sr_PresentFrame()
+{
+#if defined(HAVE_GLEW) && SDL_VERSION_ATLEAST(2,0,1)
+    if (!fixedFrame || drawableWidth <= 0 || drawableHeight <= 0)
+        return;
+
+    // Read the completed game and HUD together. Leave the target bound for
+    // the next frame and preserve the caller's scissor, clear and mask state.
+    int const w = std::min(drawableWidth, drawableHeight * 16 / 9);
+    int const h = std::min(drawableHeight, drawableWidth * 9 / 16);
+    int const x = (drawableWidth - w) / 2, y = (drawableHeight - h) / 2;
+    glPushAttrib(GL_COLOR_BUFFER_BIT | GL_SCISSOR_BIT);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glDisable(GL_SCISSOR_TEST);
+    if (w != drawableWidth || h != drawableHeight)
+    {
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+    glBlitFramebuffer(0, 0, sr_screenWidth, sr_screenHeight, x, y, x+w, y+h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fixedFrame);
+    glPopAttrib();
+#endif
+}
+
 void sr_GetDrawableSize()
 {
 #ifndef DEDICATED
@@ -1695,6 +1935,10 @@ void sr_GetDrawableSize()
     if(sr_screen)
     {
         SDL_GL_GetDrawableSize(sr_screen, &sr_screenWidth, &sr_screenHeight);
+#if defined(HAVE_GLEW) && SDL_VERSION_ATLEAST(2,0,1)
+        if (sr_renderHeight)
+            UpdateFixedTarget();
+#endif
         return;
     }
 #endif

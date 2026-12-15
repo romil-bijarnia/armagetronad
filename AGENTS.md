@@ -167,7 +167,7 @@ Tools/Utilities (src/tools/)
 
 ### Legacy graphics
 
-Legacy supports one textured track with local light reflections when full floor mirroring and bloom are off. Package the rider generator alongside both model exporters. Keep this option usable on software OpenGL.
+Legacy supports one textured track with local light reflections when full floor mirroring and bloom are off. Package the rider generator alongside both model exporters. Keep this option usable on software OpenGL. The SDL2 client with GLEW can also render at 1920×1080 using `--render-fhd` or 3840×2160 using `--render-4k` independently of the desktop resolution. For uncapped play, `--fast-hd` requests 1280×800 in fullscreen and `--fast-render` requests 864×486. These choices affect only the current session.
 
 ## Build System
 

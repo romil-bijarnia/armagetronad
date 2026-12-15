@@ -105,8 +105,14 @@ The engine heavily uses the tools library for data structures and utilities. It 
 
 ## Legacy presentation hooks
 
-The game registers `se_LegacyGraphics()` through `se_RegisterLegacyGraphicsFunc`, following the moviepack callback boundary. Engine code must not link directly to game globals. `RenderEarly` supplies depth-tested ribbon edges before translucent objects. Keep drawing passes stable. Sorting the grid for drawing also changes interaction order. The local player controls Custom turn smoothing through `SMOOTH_CUSTOM_CAMERA_1` to `SMOOTH_CUSTOM_CAMERA_4`. Graphics presets and server camera parameters remain independent of this preference.
+The game registers `se_LegacyGraphics()` through `se_RegisterLegacyGraphicsFunc`, following the moviepack callback boundary. Engine code must not link directly to game globals. `RenderEarly` supplies depth-tested ribbon edges before translucent objects. Keep drawing passes stable. Sorting the grid for drawing also changes interaction order.
+
+`eCameraMotion.h` resolves per-player Custom camera motion independently of renderer selection. Server camera parameters remain authoritative for server views.
 
 Use `eRimPass::Solid` across the entire Legacy rim before `eRimPass::Lighting` so adjacent wall segments cannot erase a lamp halo. Only the solid pass updates the rim height. Classic and individually rendered rims use `eRimPass::Complete`.
 
 Keep team-mixed player colours independent of the local graphics settings. Only the renderer requests individual colours; cycle labels use the display tint without changing names sent to other players.
+
+The Legacy glass floor uses a square grid of rounded etched panels centred on the arena. The four central panels curve around an inset bar. Offset the two deeper layers along the refracted view ray and fade them at grazing angles. Polished glass blends directly over the live reflected view when reflection softness is zero. Fade unresolved detail with distance. Keep the transmitted scene and interface out of the floor reflection filter.
+
+The filtered floor may reuse the fixed colour attachment only where the projected arena covers the entire width. The shader samples the full original image, including the blur footprint. Keep the sky and uncovered edges in the destination. Use a full copy for uncertain projection, masks, clip planes and partial views.

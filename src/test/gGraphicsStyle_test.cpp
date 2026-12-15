@@ -115,6 +115,24 @@ TEST_CASE("Legacy keeps the original smooth Custom camera and Classic uses Stand
     CHECK(fixture.Value("CAMERA_CUSTOM_MOTION") == "0");
 }
 
+TEST_CASE("Legacy uses sharp reflections by default and respects saved softness")
+{
+    StyleFixture fixture;
+    sg_SelectGraphicsStyle(0);
+    fixture.Set("FLOOR_REFLECTION_SOFTNESS", "0.45");
+    sg_SelectGraphicsStyle(1);
+    CHECK(fixture.Value("FLOOR_MIRROR") == "2");
+    CHECK(std::stof(fixture.Value("FLOOR_REFLECTION_SOFTNESS")) == doctest::Approx(0));
+
+    tCallbackConfigLoad::Exec(tConfigLoadPhase::Begin);
+    std::istringstream user("GRAPHICS_STYLE 1\nGRAPHICS_PREF_FLOOR_REFLECTION_SOFTNESS 0.25\n");
+    tConfItemBase::LoadAll(user);
+    tCallbackConfigLoad::Exec(tConfigLoadPhase::User);
+    tCallbackConfigLoad::Exec(tConfigLoadPhase::Defaults);
+    tCallbackConfigLoad::Exec(tConfigLoadPhase::Complete);
+    CHECK(std::stof(fixture.Value("FLOOR_REFLECTION_SOFTNESS")) == doctest::Approx(.25));
+}
+
 TEST_CASE("Graphics reconciliation and repeated selection preserve customized appearance")
 {
     StyleFixture fixture;

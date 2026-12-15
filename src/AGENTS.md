@@ -98,3 +98,5 @@ The directory contains extensive platform-specific code (win32, win32_ded, macos
 - **macOS**: Native with Objective-C, application bundle support
 - **FreeBSD/OpenBSD/Solaris/AIX**: Platform-specific configurations
 - **BeOS**: Legacy support
+
+The fixed render target can exchange colour attachments with the full-screen bloom and filtered floor passes. Preserve depth, stencil and pixels outside each pass. Partial views use the copy path.

@@ -537,18 +537,24 @@ int filter(const SDL_Event *tEvent){
             return false;
         }
 
+        // SDL reports mouse positions in window coordinates, independent of the render target.
+        int mouseWidth = sr_screenWidth, mouseHeight = sr_screenHeight;
+#if SDL_VERSION_ATLEAST(2,0,0)
+        if (sr_renderHeight && sr_screen)
+            SDL_GetWindowSize(sr_screen, &mouseWidth, &mouseHeight);
+#endif
         if(tEvent->type==SDL_MOUSEMOTION)
-            if(tEvent->motion.x==sr_screenWidth/2 && tEvent->motion.y==sr_screenHeight/2)
+            if(tEvent->motion.x==mouseWidth/2 && tEvent->motion.y==mouseHeight/2)
                 return 0;
         if (su_mouseGrab &&
                 tEvent->type!=SDL_MOUSEBUTTONDOWN &&
                 tEvent->type!=SDL_MOUSEBUTTONUP &&
-                ((tEvent->motion.x>=sr_screenWidth-10  || tEvent->motion.x<=10) ||
-                 (tEvent->motion.y>=sr_screenHeight-10 || tEvent->motion.y<=10)))
+                ((tEvent->motion.x>=mouseWidth-10  || tEvent->motion.x<=10) ||
+                 (tEvent->motion.y>=mouseHeight-10 || tEvent->motion.y<=10)))
 #if SDL_VERSION_ATLEAST(2,0,0)
-            SDL_WarpMouseInWindow(sr_screen, sr_screenWidth/2, sr_screenHeight/2);
+            SDL_WarpMouseInWindow(sr_screen, mouseWidth/2, mouseHeight/2);
 #else
-            SDL_WarpMouse(sr_screenWidth/2,sr_screenHeight/2);
+            SDL_WarpMouse(mouseWidth/2,mouseHeight/2);
 #endif
 
         // fetch alt-tab
@@ -936,6 +942,8 @@ int main(int argc,char **argv){
                             // Problem: glewInit failed, something is seriously wrong
                             throw tGenericException( (const char *)glewGetErrorString(err), "GLEW Error" );
                         }
+                        if (sr_renderHeight)
+                            sr_GetDrawableSize();
                         con << "Status: Using GLEW " << glewGetString(GLEW_VERSION) << "\n";
                     }
 #endif // HAVE_GLEW

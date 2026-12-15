@@ -107,7 +107,7 @@ if BUILDMAIN
 
 libengine_a_SOURCES=engine/eAdvWall.cpp engine/eAdvWall.h engine/eAuthentication.cpp\
 	engine/eAuthentication.h engine/eAxis.cpp engine/eAxis.h engine/eCamera.cpp engine/eCamera.h engine/eCameraMotion.h\
-	engine/eCoord.h engine/eDebugLine.cpp engine/eDebugLine.h engine/eDisplay.cpp engine/eFloor.cpp\
+	engine/eCoord.h engine/eDebugLine.cpp engine/eDebugLine.h engine/eDisplay.cpp engine/eFloorCoverage.h engine/eFloor.cpp\
 	engine/eFloor.h \
 	engine/eGameObject.cpp engine/eGameObject.h \
 	engine/eGrid.cpp engine/eGrid.h \
@@ -195,7 +195,7 @@ libtron_a_SOURCES +=\
 endif
 
 # Optional Legacy renderer and model animation.
-librender_a_SOURCES += render/rBloom.cpp render/rBloom.h
+librender_a_SOURCES += render/rBloom.cpp render/rBloom.h render/rFixedFrame.h
 libtron_a_SOURCES += tron/gAIPalette.h tron/gGraphicsStyle.cpp tron/gGraphicsStyle.h \
     tron/gCycleVisuals.cpp tron/gCycleVisuals.h \
     tron/gLightcycleModel.cpp tron/gArenaBackdrop.cpp tron/gLightcycleEffects.cpp tron/gArenaMaterial.h \
@@ -329,7 +329,7 @@ unit_tests_SOURCES = thirdparty/doctest/doctest.h \
 	test/eRectangle_test.cpp test/eAxis_test.cpp \
 	test/tMath_test.cpp test/tSysTime_test.cpp test/tCommandLine_test.cpp \
 	test/tEventQueue_test.cpp test/tDirectories_test.cpp test/md5_test.cpp test/memtest_adhoc_test.cpp \
-	test/eTimer_test.cpp test/eGrid_test.cpp test/eGrid_adhoc_test.cpp \
+	test/eTimer_test.cpp test/eFloorCoverage_test.cpp test/eGrid_test.cpp test/eGrid_adhoc_test.cpp \
 	test/ePath_test.cpp \
 	test/ePlayer_test.cpp test/ePlayerNetID_test.cpp test/eTeam_test.cpp \
 	test/nSocket_test.cpp test/nNetwork_test.cpp test/nMessage_test.cpp \

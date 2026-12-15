@@ -9,13 +9,17 @@
 #include "eAdvWall.h"
 #include "gArenaBackdrop.h"
 #include "gLightcycleMaterial.h"
+#include "gLightcycleEffects.h"
 #include "gLightwallMaterial.h"
 #include "gLegacyView.h"
 #include "rBloom.h"
+#include "rFixedFrame.h"
 #include "rRender.h"
 #include "rScreen.h"
 #include "rViewport.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <vector>
@@ -29,6 +33,9 @@ struct BloomContext
     bool video = false, initialized = false;
     int oldWidth = sr_screenWidth, oldHeight = sr_screenHeight;
     bool oldOutput = sr_glOut, oldDither = sr_dither;
+    SDL_Window* oldWindow = sr_screen;
+    int oldRenderHeight = sr_renderHeight;
+    REAL oldAspect = currentScreensetting.aspect;
 
     void Open(int width = 384, int height = 256)
     {
@@ -56,6 +63,9 @@ struct BloomContext
             rCallbackBeforeScreenModeChange::Exec();
             sr_RendererCleanup();
         }
+        sr_screen = oldWindow;
+        sr_renderHeight = oldRenderHeight;
+        currentScreensetting.aspect = oldAspect;
         sr_glOut = oldOutput;
         sr_screenWidth = oldWidth;
         sr_screenHeight = oldHeight;
@@ -137,6 +147,281 @@ TEST_CASE("Bloom cannot cross viewport edges and the vignette is local" *
     CHECK(Red(3 * w / 4, h / 2 - 1) == gray);
     CHECK(glGetError() == GL_NO_ERROR);
 }
+
+#if SDL_VERSION_ATLEAST(2,0,1)
+TEST_CASE("Fixed target returns to direct rendering when the drawable matches" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open(384, 216);
+    sr_screen = context.window;
+    int const w = sr_screenWidth, h = sr_screenHeight;
+    REQUIRE(w == h * 16 / 9);
+
+    // A mismatched target needs the offscreen pass. Returning to native
+    // size must release it and leave the back buffer ready to swap.
+    sr_renderHeight = h * 2;
+    sr_GetDrawableSize();
+    GLint scaled = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &scaled);
+    REQUIRE(scaled != 0);
+    sr_renderHeight = h;
+    sr_GetDrawableSize();
+    CHECK_FALSE(glIsFramebuffer(scaled));
+    CHECK(sr_screenWidth == w);
+    CHECK(sr_screenHeight == h);
+    GLint target = -1;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &target);
+    REQUIRE(target == 0);
+    glClearColor(1, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    sr_PresentFrame();
+    CHECK(Red(0, 0) == 255);
+    CHECK(Red(w - 1, h - 1) == 255);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+TEST_CASE("Fixed target bloom reuses full frames and leaves other views and depth intact" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    sr_screen = context.window;
+    sr_renderHeight = 432;
+    sr_GetDrawableSize();
+    ConfItemTempValue<bool> bloom("BLOOM");
+    bloom.SetValue(true);
+    ConfItemTempValue<REAL> vignette("BLOOM_VIGNETTE");
+    vignette.SetValue(0);
+    rViewport full(0, 0, 1, 1), left(0, 0, .5, 1);
+
+    auto colour = []()
+    {
+        GLint id = 0;
+        glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                               GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &id);
+        return static_cast<GLuint>(id);
+    };
+    auto paint = [](float red)
+    {
+        glClearDepth(.375);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(200, 200, 220, 60);
+        glClearColor(red, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glDisable(GL_SCISSOR_TEST);
+    };
+
+    GLuint const first = colour();
+    paint(1);
+    sr_Bloom(full);
+    GLuint const second = colour();
+    CHECK(first != second);
+    CHECK(Red(199, 230) > 0);
+    CHECK(Red(240, 230) == 255);
+    GLfloat depth = 0;
+    glReadPixels(240, 230, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
+    CHECK(depth == doctest::Approx(.375f));
+    paint(.25f);
+    int const dim = Red(400, 230);
+    sr_Bloom(full);
+    CHECK(colour() == first);
+    CHECK(Red(400, 230) == dim);
+    CHECK(Red(199, 230) == 0);
+    paint(1);
+    sr_Bloom(left);
+    CHECK(colour() == first);
+    CHECK(Red(400, 230) == 255);
+    CHECK(Red(421, 230) == 0);
+    rCallbackBeforeScreenModeChange::Exec();
+    CHECK_FALSE(glIsTexture(first));
+    CHECK_FALSE(glIsTexture(second));
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+#if defined(GLEW_VERSION_4_3) && defined(GLEW_ARB_pipeline_statistics_query)
+TEST_CASE("4K glow preserves image bindings and matches the framebuffer filters" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    if (!GLEW_VERSION_4_3 || !GLEW_ARB_pipeline_statistics_query)
+        return;
+
+    struct Device
+    {
+        tString const vendor = gl_vendor, name = gl_renderer;
+        ~Device()
+        {
+            gl_vendor = vendor;
+            gl_renderer = name;
+        }
+    } saved;
+    gl_vendor = "Mesa";
+    gl_renderer = "Apple M3 Max (G15C B2)";
+    sr_screen = context.window;
+    sr_renderHeight = 2160;
+    sr_GetDrawableSize();
+    REQUIRE(sr_screenWidth == 3840);
+    REQUIRE(sr_screenHeight == 2160);
+    ConfItemTempValue<bool> bloom("BLOOM");
+    bloom.SetValue(true);
+    rViewport full(0, 0, 1, 1);
+
+    GLuint sentinel = 0, query = 0;
+    glGenTextures(1, &sentinel);
+    glBindTexture(GL_TEXTURE_2D, sentinel);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, 4, 4);
+    glGenQueries(1, &query);
+    auto sample = [&](GLuint binding)
+    {
+        glDisable(GL_SCISSOR_TEST);
+        glClearColor(.01f, .02f, .04f, 1);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(1903, 1053, 5, 37);
+        glClearColor(.07f, .89f, 1, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glDisable(GL_SCISSOR_TEST);
+        glBindImageTexture(0, binding, binding ? 0 : 2, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA8);
+        GLint level = 0;
+        glGetIntegeri_v(GL_IMAGE_BINDING_LEVEL, 0, &level);
+        glBeginQuery(GL_COMPUTE_SHADER_INVOCATIONS_ARB, query);
+        sr_Bloom(full);
+        glEndQuery(GL_COMPUTE_SHADER_INVOCATIONS_ARB);
+        GLuint invocations = 0;
+        glGetQueryObjectuiv(query, GL_QUERY_RESULT, &invocations);
+        CHECK((invocations > 0) == (binding == 0));
+        GLint current = 0;
+        glGetIntegeri_v(GL_IMAGE_BINDING_NAME, 0, &current);
+        CHECK(static_cast<GLuint>(current) == binding);
+        glGetIntegeri_v(GL_IMAGE_BINDING_LEVEL, 0, &current);
+        CHECK(current == level);
+        glGetIntegeri_v(GL_IMAGE_BINDING_ACCESS, 0, &current);
+        CHECK(current == GL_READ_ONLY);
+        glGetIntegeri_v(GL_IMAGE_BINDING_FORMAT, 0, &current);
+        CHECK(current == GL_RGBA8);
+        std::vector<GLubyte> pixels(256 * 128 * 4);
+        glReadPixels(1776, 1000, 256, 128, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        CHECK(glGetError() == GL_NO_ERROR);
+        return pixels;
+    };
+
+    auto const original = sample(sentinel);
+    auto const updated = sample(0);
+    int difference = 0;
+    for (std::size_t i = 0; i < updated.size(); ++i)
+        difference = std::max(difference, std::abs(int(original[i]) - int(updated[i])));
+    // Independent interpolation on the software GL test driver can round
+    // either way at an 8-bit boundary.
+    CHECK(difference <= 1);
+    CHECK(sample(sentinel) == original);
+    glDeleteQueries(1, &query);
+    glDeleteTextures(1, &sentinel);
+}
+#endif
+
+TEST_CASE("Fixed target floor reads the full reflection and preserves uncovered rows" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    sr_screen = context.window;
+    sr_renderHeight = 432;
+    sr_GetDrawableSize();
+    int const w = sr_screenWidth, h = sr_screenHeight;
+    int const top = h * 2 / 3;
+    GLint full[] = {0, 0, w, h};
+    GLint half[] = {0, 0, w / 2, h};
+    glClearColor(.25f, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(0, top, w, h - top);
+    glClearColor(1, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+    int const quarter = Red(0, top - 1);
+    GLuint scene = 0;
+    glGenTextures(1, &scene);
+    glBindTexture(GL_TEXTURE_2D, scene);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    CHECK_FALSE(sr_ExchangeFixedColour(scene, half, top));
+    CHECK_FALSE(sr_ExchangeFixedColour(scene, full, 0));
+    REQUIRE(sr_ExchangeFixedColour(scene, full, top));
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(0, 0, w, top);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+    CHECK(Red(0, top - 1) == 0);
+    CHECK(Red(0, top) == 255);
+    CHECK(Red(w - 1, h - 1) == 255);
+
+    // The shader needs neighbours on both sides of the boundary, including
+    // texels from rows that have already been overwritten in the destination.
+    GLint target = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &target);
+    GLuint reader = 0;
+    glGenFramebuffers(1, &reader);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, reader);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, scene, 0);
+    CHECK(Red(w - 1, top - 1) == quarter);
+    CHECK(Red(w - 1, top) == 255);
+    CHECK_FALSE(sr_ExchangeFixedColour(scene, full, top));
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, target);
+    glDeleteFramebuffers(1, &reader);
+    glDeleteTextures(1, &scene);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+
+TEST_CASE("Fixed target preserves aspect and restores the drawing surface" *
+          doctest::skip(!std::getenv("ARMAGETRON_TEST_GL")))
+{
+    MockConsole quiet;
+    BloomContext context;
+    context.Open();
+    sr_screen = context.window;
+    int const w = sr_screenWidth, h = sr_screenHeight;
+    SUBCASE("Full HD") { sr_renderHeight = 1080; }
+    SUBCASE("Ultra HD") { sr_renderHeight = 2160; }
+    sr_GetDrawableSize();
+    REQUIRE(sr_screenWidth == sr_renderHeight * 16 / 9);
+    REQUIRE(sr_screenHeight == sr_renderHeight);
+    CHECK(currentScreensetting.aspect == 1);
+    GLint target = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &target);
+    REQUIRE(target != 0);
+    glClearColor(1, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    CHECK(Red(sr_screenWidth - 1, sr_screenHeight - 1) == 255);
+
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(0, 0, 1, 1);
+    sr_PresentFrame();
+    GLint rebound = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &rebound);
+    CHECK(rebound == target);
+    CHECK(glIsEnabled(GL_SCISSOR_TEST) == GL_TRUE);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    CHECK(Red(w / 2, h / 2) == 255);
+    CHECK(Red(w / 2, 0) == 0);
+    CHECK(Red(w / 2, h - 1) == 0);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, target);
+    rCallbackBeforeScreenModeChange::Exec();
+    CHECK(glIsFramebuffer(target) == GL_FALSE);
+    sr_renderHeight = 0;
+    sr_GetDrawableSize();
+    CHECK(sr_screenWidth == w);
+    CHECK(sr_screenHeight == h);
+    CHECK(glGetError() == GL_NO_ERROR);
+}
+#endif
 
 TEST_CASE("Legacy view retains silhouette samples and mirrored winding")
 {
