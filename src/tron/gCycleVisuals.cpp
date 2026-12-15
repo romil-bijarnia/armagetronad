@@ -214,9 +214,14 @@ bool gCycleVisuals::LoadModel2(bool mp)
     return LoadModel(mp, mp) || LoadModel(!mp, mp);
 }
 
-// top level load function: tries to load all variations, starting with passed moviepack folder flag
-bool gCycleVisuals::LoadModel(bool mp)
+bool gCycleVisuals::Load(Style style)
 {
+    // Legacy's shared mesh has its own procedural fallback. Commit the empty
+    // slots to release any per-cycle textures owned by the previous style.
+    if (style == Legacy)
+        return true;
+
+    bool const mp = style == Moviepack;
     mpPreference = mp ? 1 : 0;
 
     // delegate to try loading both formats from both directories

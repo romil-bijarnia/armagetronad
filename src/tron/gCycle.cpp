@@ -2154,19 +2154,21 @@ void gCycle::RefreshColor()
 bool gCycle::RefreshVisuals()
 {
 #ifndef DEDICATED
-    int const requested = sg_MoviePack() ? 2 : sg_blacklightVisuals ? 1
-                                                                    : 0;
+    auto const requested = sg_MoviePack()         ? gCycleVisuals::Moviepack
+                           : sg_blacklightVisuals ? gCycleVisuals::Legacy
+                                                  : gCycleVisuals::Classic;
     if (requestedVisualStyle_ == requested)
-        return body || customModel;
+        return legacyModel_ || body || customModel;
     RefreshColor();
     requestedVisualStyle_ = requested;
     gCycleVisuals visuals(color_);
-    if (!visuals.LoadModel(requested == 2))
+    if (!visuals.Load(requested))
     {
         con << "Cycle style could not be loaded; retaining the previous model.\n";
-        return body || customModel;
+        return legacyModel_ || body || customModel;
     }
     visuals.Commit(body, front, rear, customModel, bodyTex, wheelTex, customTexture, mp);
+    legacyModel_ = requested == gCycleVisuals::Legacy;
     renderMotion_.Reset();
     displayList_.Clear();
     if (sr_hiddenWindow)
@@ -4360,7 +4362,8 @@ void gCycle::Render(const eCamera *cam){
         	   } */
 #endif
 
-        bool const blacklightCycle = sg_blacklightVisuals && !mp;
+        // The loaded format can differ from the requested style after a fallback.
+        bool const blacklightCycle = legacyModel_;
         eCoord modelDirection = dir;
         REAL modelSkew = skew;
         if (blacklightCycle)

@@ -52,7 +52,7 @@ struct StyleFixture
                               name == "INDIVIDUAL_PLAYER_COLORS" || name == "COCKPIT_FILE" || name == "GRID_SIZE" ||
                               name.find("FLOOR_") == 0 || name.find("RIM_WALL_") == 0 || name.find("BLOOM") == 0 ||
                               name == "UPPER_SKY" || name == "LOWER_SKY" || name == "SKY_WOBBLE" ||
-                              name == "MAX_FPS" || name == "ANTIALIAS_SAMPLES" ||
+                              name == "MAX_FPS" || name == "ANTIALIAS_SAMPLES" || name == "LAST_ANTIALIAS_SAMPLES" ||
                               name == "ARMAGETRON_WINDOWSIZE_W" || name == "ARMAGETRON_WINDOWSIZE_H";
             if (appearance)
                 saved.emplace_back(new ConfItemTempValueBase(name.c_str()));
@@ -93,7 +93,7 @@ struct StyleFixture
             std::istringstream row(line);
             std::string key;
             row >> key;
-            if (key.find("GRAPHICS_") == 0 || key == "BLACKLIGHT_VISUALS" ||
+            if (key.find("GRAPHICS_") == 0 || key == "BLACKLIGHT_VISUALS" || key == "MOVIEPACK" ||
                 key == "FLOOR_MIRROR" || key == "COCKPIT_FILE")
                 result += line + '\n';
         }
@@ -172,6 +172,45 @@ TEST_CASE("Appearance preferences survive loading resource defaults and explicit
     CHECK(fixture.Value("BLACKLIGHT_VISUALS") == "1");
 }
 
+TEST_CASE("Moviepack overrides survive startup until the player changes graphics style")
+{
+    StyleFixture fixture;
+    fixture.Set("BLACKLIGHT_VISUALS", "0");
+    sg_SelectGraphicsStyle(1);
+    fixture.Set("MOVIEPACK", "1");
+    auto load = [](std::string const& config)
+    {
+        tCallbackConfigLoad::Exec(tConfigLoadPhase::Begin);
+        std::istringstream user(config);
+        tConfItemBase::LoadAll(user);
+        tCallbackConfigLoad::Exec(tConfigLoadPhase::User);
+        tCallbackConfigLoad::Exec(tConfigLoadPhase::Defaults);
+    };
+    SUBCASE("Moviepack was enabled after choosing Legacy")
+    {
+        auto const saved = fixture.Save();
+        fixture.Set("MOVIEPACK", "0");
+        load(saved);
+        CHECK(fixture.Value("MOVIEPACK") == "1");
+    }
+    SUBCASE("Existing user config has no graphics preference copies")
+    {
+        load("GRAPHICS_STYLE 0\nMOVIEPACK 1\n");
+        CHECK(fixture.Value("MOVIEPACK") == "1");
+    }
+    SUBCASE("Classic uses its default until autoexec enables Moviepack")
+    {
+        load("GRAPHICS_STYLE 0\n");
+        CHECK(fixture.Value("MOVIEPACK") == "0");
+        std::istringstream autoexec("MOVIEPACK 1\n");
+        tConfItemBase::LoadAll(autoexec);
+    }
+    tCallbackConfigLoad::Exec(tConfigLoadPhase::Complete);
+    CHECK(fixture.Value("MOVIEPACK") == "1");
+    sg_SelectGraphicsStyle(sg_blacklightVisuals ? 0 : 1);
+    CHECK(fixture.Value("MOVIEPACK") == "0");
+}
+
 TEST_CASE("A sparse user config inherits all unspecified preset values")
 {
     StyleFixture fixture;
@@ -239,6 +278,34 @@ TEST_CASE("Startup playback applies the saved preset and reaches the following a
         CHECK(tRecorder::Playback("AFTER_GRAPHICS_STARTUP"));
     }
 }
+
+#if SDL_VERSION_ATLEAST(2, 0, 0)
+TEST_CASE("Recording and playback keep current and fallback multisampling local")
+{
+    StyleFixture fixture;
+    std::string recorded;
+    {
+        ConfigRecording recording;
+        std::istringstream settings("ANTIALIAS_SAMPLES 8\nLAST_ANTIALIAS_SAMPLES 4\n");
+        tConfItemBase::LoadAll(settings, true);
+        CHECK(recording.stream.str().find("ANTIALIAS_SAMPLES") == std::string::npos);
+        // Older demos can carry both settings. Playback must consume and ignore them.
+        tRecorder::Record("CONFIG", tString("ANTIALIAS_SAMPLES 8"));
+        tRecorder::Record("CONFIG", tString("LAST_ANTIALIAS_SAMPLES 4"));
+        tRecorder::Record("AFTER_DISPLAY_SETTINGS");
+        tRecorder::Record("END");
+        recorded = recording.stream.str();
+    }
+    tRecorderImp<tPlayback, std::istringstream> playback(recorded);
+    playback.InitPlayback();
+    std::istringstream local("ANTIALIAS_SAMPLES 2\nLAST_ANTIALIAS_SAMPLES 0\n");
+    tConfItemBase::LoadAll(local, true);
+    tConfItemBase::LoadPlayback();
+    CHECK(fixture.Value("ANTIALIAS_SAMPLES") == "2");
+    CHECK(fixture.Value("LAST_ANTIALIAS_SAMPLES") == "0");
+    CHECK(tRecorder::Playback("AFTER_DISPLAY_SETTINGS"));
+}
+#endif
 
 TEST_CASE("Old flat startup recordings continue past the preset and preserve nested includes")
 {

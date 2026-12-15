@@ -60,7 +60,13 @@ struct gCycleVisuals
     ~gCycleVisuals();
     gCycleVisuals(gCycleVisuals const&) = delete;
     gCycleVisuals& operator=(gCycleVisuals const&) = delete;
-    bool LoadModel(bool moviepack);
+    enum Style
+    {
+        Classic,
+        Legacy,
+        Moviepack
+    };
+    bool Load(Style style);
     void Commit(rModel*& body, rModel*& front, rModel*& rear, rModel*& custom,
                 gTextureCycle*& bodyTex, gTextureCycle*& wheelTex, gTextureCycle*& customTex,
                 bool& moviepack);

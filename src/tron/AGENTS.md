@@ -107,9 +107,9 @@ The `gGame` class inherits from `nNetObject` for network synchronization. Game s
 
 ## Optional Legacy graphics
 
-`gGraphicsStyle.cpp` owns the Classic/Legacy choice and appearance preference persistence. Presets are applied on a real style change; selecting the current style is idempotent. Saved appearance values are restored after resource defaults and before autoexec, so explicit configuration overrides still work. `GRAPHICS_STYLE_DEFAULT` applies a fallback preset only while no style is selected.
+`gGraphicsStyle.cpp` owns the Classic/Legacy choice and appearance preference persistence. Presets are applied on a real style change; selecting the current style preserves user overrides unless switching out of an active Moviepack. Saved appearance values are restored after resource defaults and before autoexec, so explicit configuration overrides still work. `GRAPHICS_STYLE_DEFAULT` applies a fallback preset only while no style is selected.
 
-`gCycleVisuals.cpp` owns Classic/moviepack loading and texture ownership transfer. A live cycle refreshes these resources when its requested presentation changes; keep requested preference separate from the actual fallback format. Model, stadium and optical-effect implementations are in `.cpp` files behind their small public headers. Simulation steering and collision geometry remain separate.
+`gCycleVisuals.cpp` owns Classic/moviepack loading and texture ownership transfer. A live cycle refreshes these resources when its requested presentation changes; track the loaded format separately from the requested preference. Legacy uses a shared mesh and releases per-cycle Classic textures. The rear lights require active braking with reserve remaining. Model, stadium and optical-effect implementations are in `.cpp` files behind their small public headers. Simulation steering and collision geometry remain separate.
 
 `gImpactAnimation.h` samples body and rim debris by age. Translation and rotation stop after the rebound while fading continues, so replay seeks and reflected views use the same pose.
 

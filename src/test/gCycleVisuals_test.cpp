@@ -60,7 +60,7 @@ TEST_CASE("Replacing a moviepack presentation commits its model type and texture
     rColor colour(1, .4f, .02f);
     {
         gCycleVisuals first(colour);
-        REQUIRE(first.LoadModel(false));
+        REQUIRE(first.Load(gCycleVisuals::Classic));
         bike.Commit(first);
     }
     REQUIRE(bike.bodyTexture);
@@ -73,7 +73,7 @@ TEST_CASE("Replacing a moviepack presentation commits its model type and texture
     bike.moviepack = true;
     {
         gCycleVisuals replacement(colour);
-        REQUIRE(replacement.LoadModel(false));
+        REQUIRE(replacement.Load(gCycleVisuals::Classic));
         auto* nextTexture = replacement.bodyTexture;
         auto* oldTexture = bike.customTexture;
         bike.Commit(replacement);
@@ -88,6 +88,35 @@ TEST_CASE("Replacing a moviepack presentation commits its model type and texture
     CHECK(bike.bodyTexture != nullptr);
 }
 
+TEST_CASE("Legacy skips per-bike skins and releases them across live style changes")
+{
+    ResourceFixture fixture;
+    BikeResources bike;
+    rColor const colour(.1f, .85f, 1);
+    for (auto style : {gCycleVisuals::Classic, gCycleVisuals::Legacy, gCycleVisuals::Classic})
+    {
+        gCycleVisuals replacement(colour);
+        REQUIRE(replacement.Load(style));
+        auto* previous = bike.bodyTexture;
+        bike.Commit(replacement);
+        if (style == gCycleVisuals::Legacy)
+        {
+            CHECK_FALSE(bike.moviepack);
+            CHECK(bike.body == nullptr);
+            CHECK(bike.custom == nullptr);
+            CHECK(bike.bodyTexture == nullptr);
+            CHECK(bike.wheelTexture == nullptr);
+            CHECK(bike.customTexture == nullptr);
+            CHECK(replacement.bodyTexture == previous);
+        }
+        else
+        {
+            REQUIRE(bike.body != nullptr);
+            REQUIRE(bike.bodyTexture != nullptr);
+        }
+    }
+}
+
 TEST_CASE("Repeated resource replacement retains the requested preference and the loaded format")
 {
     ResourceFixture fixture;
@@ -95,7 +124,7 @@ TEST_CASE("Repeated resource replacement retains the requested preference and th
     for (bool requested : {false, true, false, true, false})
     {
         gCycleVisuals replacement(rColor(.1f, .85f, 1));
-        REQUIRE(replacement.LoadModel(requested));
+        REQUIRE(replacement.Load(requested ? gCycleVisuals::Moviepack : gCycleVisuals::Classic));
         bool actualFormat = replacement.mpType;
         CHECK(replacement.mpPreference == int(requested));
         bike.Commit(replacement);

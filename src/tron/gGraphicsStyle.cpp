@@ -92,7 +92,30 @@ private:
 };
 
 AppearancePreference preferences[] = {
-    {"LIGHTCYCLE_SCALE"}, {"INDIVIDUAL_PLAYER_COLORS"}, {"COCKPIT_FILE"}, {"FLOOR_DETAIL"}, {"FLOOR_RED"}, {"FLOOR_GREEN"}, {"FLOOR_BLUE"}, {"GRID_SIZE"}, {"FLOOR_MIRROR"}, {"FLOOR_MIRROR_INT"}, {"FLOOR_REFLECTION_SOFTNESS"}, {"RIM_WALL_RED"}, {"RIM_WALL_GREEN"}, {"RIM_WALL_BLUE"}, {"UPPER_SKY"}, {"LOWER_SKY"}, {"SKY_WOBBLE"}, {"BLOOM"}, {"BLOOM_INTENSITY"}, {"BLOOM_THRESHOLD"}, {"BLOOM_RADIUS"}, {"BLOOM_HALO"}, {"BLOOM_VIGNETTE"}};
+    {"MOVIEPACK"},
+    {"LIGHTCYCLE_SCALE"},
+    {"INDIVIDUAL_PLAYER_COLORS"},
+    {"COCKPIT_FILE"},
+    {"FLOOR_DETAIL"},
+    {"FLOOR_RED"},
+    {"FLOOR_GREEN"},
+    {"FLOOR_BLUE"},
+    {"GRID_SIZE"},
+    {"FLOOR_MIRROR"},
+    {"FLOOR_MIRROR_INT"},
+    {"FLOOR_REFLECTION_SOFTNESS"},
+    {"RIM_WALL_RED"},
+    {"RIM_WALL_GREEN"},
+    {"RIM_WALL_BLUE"},
+    {"UPPER_SKY"},
+    {"LOWER_SKY"},
+    {"SKY_WOBBLE"},
+    {"BLOOM"},
+    {"BLOOM_INTENSITY"},
+    {"BLOOM_THRESHOLD"},
+    {"BLOOM_RADIUS"},
+    {"BLOOM_HALO"},
+    {"BLOOM_VIGNETTE"}};
 
 void LoadDefaults(int requested)
 {
@@ -152,9 +175,9 @@ void sg_ApplyGraphicsStyle()
 #ifndef DEDICATED
     if (!ExplicitStyle())
         return;
-    bool const changed = sg_blacklightVisuals != (style == 1) || sg_moviepackUse;
+    // Both presets disable Moviepack. A later user choice takes precedence.
+    bool const changed = sg_blacklightVisuals != (style == 1);
     sg_blacklightVisuals = style == 1;
-    sg_moviepackUse = false;
     if (changed)
         rDisplayList::ClearAll();
 #endif

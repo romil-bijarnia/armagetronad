@@ -194,6 +194,7 @@ class gCycle: public gCycleMovement
 
     gRealColor networkColor_; //!< Original spawn colour, independent of the local preset.
     int requestedVisualStyle_ = -1;
+    bool legacyModel_ = false;
     bool RefreshVisuals();
 
     bool dropWallRequested_; //!< flag indicating that someone requested a wall drop
