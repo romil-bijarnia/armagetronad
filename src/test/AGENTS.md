@@ -125,6 +125,8 @@ The impact tests check how far debris travels and whether it settles and fades, 
 
 `gLightwallAttachment_test.cpp` covers collapsed connections, rapid direction changes and constant ribbon height. `gLightcycleMotion_test.cpp`, `eCameraMotion_test.cpp` and `gImpactAnimation_test.cpp` cover deterministic presentation sampling. `gLightcycleAsset_test.cpp` reads the shipped asset and verifies transactional rejection of malformed data. `gGraphicsStyle_test.cpp` covers repeated selection, saved appearance values, resource-default precedence, explicit autoexec overrides and unchanged display quality. `gCycleVisuals_test.cpp` exercises real resource loading and texture/model ownership transfer without an OpenGL context or game simulation. The colour tests distinguish the network spawn colour from the local player and bot presentation. The style tests also cover sparse user configuration and recording/playback. `rBloom_test.cpp` checks viewport isolation and state restoration on a real OpenGL context when `ARMAGETRON_TEST_GL=1`. The Linux workflow runs it on software OpenGL and builds a separate client without GLEW.
 
+`eGameObject_test.cpp` checks that drawing opaque and translucent objects preserves the simulation order.
+
 ## Notes from Humans
 ### MAIN GUARDRAIL: The AI Agents keep out of this section.
 

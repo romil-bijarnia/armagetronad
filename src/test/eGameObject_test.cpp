@@ -21,6 +21,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "eGameObject.h"
 #include "eGrid.h"
 #include "eWall.h"
+#include "rScreen.h"
+#include <vector>
 
 // Mock wall classes for testing - don't need a grid
 class MockHarmlessWall : public eWall
@@ -93,6 +95,44 @@ public:
 
 TEST_SUITE("eGameObject")
 {
+#ifndef DEDICATED
+    TEST_CASE("Drawing a translucent zone never changes the next simulation order")
+    {
+        TestGridHelper world;
+        std::vector<int> draws;
+        struct Object : TestGameObject
+        {
+            std::vector<int>& log;
+            bool alpha;
+            Object(TestGridHelper& world, std::vector<int>& log, bool alpha)
+                : TestGameObject(world.grid, eCoord(20, 100), eCoord(1, 0), world.GetFace()),
+                  log(log), alpha(alpha)
+            {
+                AddToList();
+            }
+            ~Object() override { RemoveFromList(); }
+            bool RendersAlpha() const override { return alpha; }
+            void RenderEarly(eCamera const*) override { log.push_back(-1 - GOID()); }
+            void Render(eCamera const*) override { log.push_back(GOID()); }
+        };
+        Object zone(world, draws, false), shape(world, draws, true), bike(world, draws, false);
+        int const zoneID = zone.GOID(), shapeID = shape.GOID(), bikeID = bike.GOID();
+        std::vector<int> const expected = {-1 - bikeID, -1 - shapeID, -1 - zoneID, bikeID, zoneID, shapeID};
+        bool const oldOutput = sr_glOut;
+        for (int view = 0; view < 2; ++view)
+        {
+            draws.clear();
+            sr_glOut = true;
+            eGameObject::RenderAll(world.grid, nullptr);
+            sr_glOut = oldOutput;
+            CHECK(draws == expected);
+            CHECK(zone.GOID() == zoneID);
+            CHECK(shape.GOID() == shapeID);
+            CHECK(bike.GOID() == bikeID);
+        }
+    }
+#endif
+
     TEST_CASE("Game object interaction with harmless and deadly walls")
     {
         GIVEN("A test game object with a minimal grid")

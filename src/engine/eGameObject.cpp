@@ -923,87 +923,36 @@ void eGameObject::s_Timestep(eGrid *grid, REAL currentTime, REAL minTimestep)
 eGameObject *displayed_gameobject = 0;
 #endif
 
-void eGameObject::RenderAll(eGrid *grid, const eCamera *cam){
-
-    //if (!sr_glOut)
-    //    return;
-
-    // Opaque subparts of otherwise translucent objects must precede all normal
-    // renders. Each view, including its mirror pass, gets this phase once.
-    if (sr_glOut)
-        for (int i = grid->gameObjects.Len() - 1; i >= 0; --i)
-            grid->gameObjects(i)->RenderEarly(cam);
-
-#ifndef DEDICATED
-    if (sr_glOut && se_LegacyGraphics())
+void eGameObject::RenderAll(eGrid* grid, const eCamera* cam)
+{
+    if (!sr_glOut)
     {
-        // Opaque bikes must precede the translucent ribbons from the first
-        // frame, rather than waiting for the old renderer to reorder its list.
-        for (int phase = 0; phase < 2; ++phase)
-        {
-            for (int i = grid->gameObjects.Len() - 1; i >= 0; --i)
-            {
-                eGameObject* object = grid->gameObjects(i);
-                if (object->RendersAlpha() != (phase != 0))
-                    continue;
-                su_FetchAndStoreSDLInput();
-                object->Render(cam);
-            }
-        }
+        su_FetchAndStoreSDLInput();
         return;
     }
-#endif
 
-    // first, we need to render all the non-alpha blended objects.
-    // if we encounter non-alpha blended objects after alpha blended objects
-    // have already been rendered, we need to re-sort them to the back.
-    eGameObject * firstAlpha = NULL;
-    for(int i=grid->gameObjects.Len()-1;i>=0;i--){
-        su_FetchAndStoreSDLInput();
-        if (sr_glOut){
-            eGameObject * object = grid->gameObjects(i);
+    // The grid also defines simulation and interaction order. Never sort it
+    // for a view, even temporarily. Mirrors and split screens share this list.
+    for (int i = grid->gameObjects.Len() - 1; i >= 0; --i)
+        grid->gameObjects(i)->RenderEarly(cam);
+
+    // Draw opaque surfaces before translucent walls and zones from frame one.
+    for (int phase = 0; phase < 2; ++phase)
+    {
+        for (int i = grid->gameObjects.Len() - 1; i >= 0; --i)
+        {
+            eGameObject* object = grid->gameObjects(i);
+            if (object->RendersAlpha() != (phase != 0))
+                continue;
+            su_FetchAndStoreSDLInput();
 #ifdef DEBUG
             displayed_gameobject = object;
 #endif
-
-	    sr_CheckGLError();
-
-	    object->Render(cam);
-
-            bool thisAlpha = object->RendersAlpha();
-            if ( !thisAlpha && firstAlpha )
-            {
-                // resort the object, switch places with the first alpha blended one.
-                // This will only have an effect in the next frame,
-                // but the small flickering error is to be tolerated, especially
-                // since alpha blended game objects tend to gently fade in.
-                int firstAlphaID = firstAlpha->id;
-
-                eSoundLocker locker;
-	       
-                grid->gameObjects.Remove(firstAlpha,firstAlpha->id);
-                grid->gameObjects.Add(firstAlpha,firstAlpha->id);
-                grid->gameObjects.Remove(object,object->id);
-                grid->gameObjects.Add(object,object->id);
-                
-                // the first alpha blended object no longer is the first. Look for
-                // a replacement, only one object is a candidate.
-                firstAlpha = 0;
-                if ( firstAlphaID > 0 )
-                {   
-                    firstAlpha = grid->gameObjects(firstAlphaID - 1);
-                    tASSERT( firstAlpha->RendersAlpha() );
-                }
-            }
-            if ( thisAlpha && !firstAlpha )
-            {
-                // store first known alpha blending object
-                firstAlpha = object;
-            }
             sr_CheckGLError();
-
+            object->Render(cam);
+            sr_CheckGLError();
 #ifdef DEBUG
-            displayed_gameobject = 0;
+            displayed_gameobject = nullptr;
 #endif
         }
     }

@@ -105,6 +105,6 @@ The engine heavily uses the tools library for data structures and utilities. It 
 
 ## Legacy presentation hooks
 
-The game registers `se_LegacyGraphics()` through `se_RegisterLegacyGraphicsFunc`, following the moviepack callback boundary. Engine code must not link directly to game globals. `RenderEarly` supplies depth-tested ribbon edges before translucent objects. The local player controls Custom turn smoothing through `SMOOTH_CUSTOM_CAMERA_1` to `SMOOTH_CUSTOM_CAMERA_4`. Graphics presets and server camera parameters remain independent of this preference.
+The game registers `se_LegacyGraphics()` through `se_RegisterLegacyGraphicsFunc`, following the moviepack callback boundary. Engine code must not link directly to game globals. `RenderEarly` supplies depth-tested ribbon edges before translucent objects. Keep drawing passes stable. Sorting the grid for drawing also changes interaction order. The local player controls Custom turn smoothing through `SMOOTH_CUSTOM_CAMERA_1` to `SMOOTH_CUSTOM_CAMERA_4`. Graphics presets and server camera parameters remain independent of this preference.
 
 Keep team-mixed player colours independent of the local graphics settings. Only the renderer requests individual colours; cycle labels use the display tint without changing names sent to other players.
