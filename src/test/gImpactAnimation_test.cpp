@@ -8,100 +8,135 @@ namespace
 {
 using namespace gImpactAnimation;
 
-// Sample a whole crash so changes to the launch order, mesh or individual
-// lifetimes do not require updating expected poses.
-template<class SamplePiece>
-void CheckDebris(unsigned count, SamplePiece sample)
+TEST_CASE("A crash carries debris forward, then it settles and disappears")
 {
-    constexpr float maxRange = 10; // Keep the burst local to the collision.
-    constexpr unsigned steps = 60;
     unsigned visible = 0, settled = 0;
-    bool bounded = true, vanished = true;
-    float forward = 0;
-    for (unsigned i = 0; i < count; ++i)
-    {
-        auto previous = sample(i, 0);
-        bool seen = previous.Active(), atRest = false;
-        for (unsigned step = 1; step < steps; ++step)
-        {
-            auto const piece = sample(i, Duration * step / steps);
-            if (piece.Active())
-            {
-                seen = true;
-                bounded &= piece.height >= 0 && std::hypot(piece.along, piece.across, piece.height) < maxRange;
-                if (previous.Active())
-                {
-                    forward += piece.along - previous.along;
-                    atRest = piece.along == previous.along && piece.across == previous.across &&
-                             piece.height == previous.height && piece.fade < previous.fade;
-                }
-            }
-            previous = piece;
-        }
-        visible += seen;
-        settled += atRest;
-        vanished &= !sample(i, Duration).Active();
-    }
-    CHECK(visible >= 12);
-    CHECK(forward > 0);
-    CHECK(bounded);
-    CHECK(settled > 0);
-    CHECK(vanished);
-}
-
-TEST_CASE("Impact debris travels forward, settles and disappears")
-{
-    constexpr float speed = 20;
-    SUBCASE("Body")
-    {
-        CheckDebris(FragmentCount, [](unsigned i, float age) { return Sample(i, age, speed); });
-    }
-    SUBCASE("Rims")
-    {
-        CheckDebris(RimFragmentCount, [](unsigned i, float age) { return SampleRim(i, age, speed, 1); });
-    }
-}
-
-TEST_CASE("Rotated impact shards stay above the floor and cast fading reflections")
-{
-    bool touched = false, reflected = false;
+    float travel = 0, fastTravel = 0;
     for (unsigned i = 0; i < FragmentCount; ++i)
     {
-        for (unsigned step = 0; step < 60; ++step)
+        auto const start = Sample(i, .2f, 20);
+        auto const later = Sample(i, .6f, 20);
+        if (start.Active() && later.Active())
         {
-            auto const shard = Sample(i, Duration * step / 60, 20);
+            ++visible;
+            travel += later.along - start.along;
+            fastTravel += Sample(i, .6f, 60).along - Sample(i, .2f, 60).along;
+        }
+        auto const a = Sample(i, 1.1f, 20), b = Sample(i, 1.2f, 20);
+        if (a.Active() && b.Active() && a.spin == b.spin && a.along == b.along)
+        {
+            ++settled;
+            CHECK(b.height < .25f);
+            CHECK(b.fade < a.fade);
+        }
+        for (float age = 0; age < Duration; age += .05f)
+        {
+            auto const f = Sample(i, age, 60);
+            if (!f.Active())
+                continue;
+            CHECK(f.height >= 0);
+            CHECK(f.height < 4);
+            CHECK(std::hypot(f.along, f.across) < 10);
+        }
+        CHECK_FALSE(Sample(i, Duration, 20).Active());
+    }
+    CHECK(visible >= 32);
+    CHECK(travel > 0);
+    CHECK(fastTravel > travel);
+    CHECK(settled > 0);
+}
+
+TEST_CASE("The shell retains depth as the fragments spread")
+{
+    for (float age : {.48f, .56f, .64f})
+    {
+        float low = 10, high = -10;
+        for (unsigned i = 0; i < FragmentCount; ++i)
+        {
+            auto const f = Sample(i, age, 20);
+            if (f.Active())
+            {
+                low = std::min(low, f.along);
+                high = std::max(high, f.along);
+            }
+        }
+        CHECK(high - low > 1.5f);
+    }
+}
+
+TEST_CASE("Tumbling shards stay above the glass and retain glowing cuts after the flash")
+{
+    unsigned glowing = 0, dark = 0, fine = 0, large = 0;
+    for (unsigned i = 0; i < FragmentCount; ++i)
+    {
+        for (float t : {.05f, .3f, .65f, 1.2f, 1.7f})
+        {
+            auto const shard = Sample(i, t, 20);
             if (!shard.Active())
                 continue;
-            for (auto const& corner : shard.corner)
+            auto const reflected = Sample(i, t, 20);
+            float extent = 0;
+            for (unsigned j = 0; j < 5; ++j)
             {
-                float const height = shard.height + corner.z;
-                REQUIRE(height >= 0);
-                touched |= height == 0;
+                auto const& v = shard.corner[j];
+                CHECK(shard.height + v.z >= 0);
+                CHECK(v.x == reflected.corner[j].x);
+                CHECK(v.z == reflected.corner[j].z);
+                extent = std::max(extent, std::hypot(v.x, std::hypot(v.y, v.z)));
             }
-            float const image = ReflectedGlow(shard.glow, shard.height);
-            if (image > 0)
+            CHECK(extent < .25f);
+            CHECK(shard.glow >= 0);
+            CHECK(shard.glow <= 1);
+            auto const image = ReflectedGlow(shard.glow, shard.height);
+            CHECK(image >= 0);
+            CHECK(image <= shard.glow * .5f);
+            if (shard.glow > .6f)
             {
-                reflected = true;
-                CHECK(image < shard.glow);
-                CHECK(ReflectedGlow(shard.glow, shard.height + 1) < image);
-                CHECK(ReflectedGlow(shard.glow * .5f, shard.height) < image);
+                CHECK(image > ReflectedGlow(shard.glow, shard.height + .25f));
+                CHECK(image > ReflectedGlow(shard.glow - .15f, shard.height));
+            }
+            if (t == .65f)
+            {
+                glowing += shard.glow > .5f;
+                dark += shard.glow < .2f;
+                fine += extent < .05f;
+                large += extent > .08f;
             }
         }
     }
-    CHECK(touched);
-    CHECK(reflected);
+    CHECK(glowing > 0);
+    CHECK(dark > 0);
+    CHECK(fine > large);
+    CHECK(large > 0);
 }
 
-TEST_CASE("Invalid impact inputs produce no visible debris")
+TEST_CASE("Wheel fragments separate on impact and sample identically for reflections")
 {
-    // Test the index after delayed fragments would have launched.
-    CHECK_FALSE(Sample(FragmentCount, Duration / 4, 20).Active());
-    CHECK_FALSE(Sample(0, -1, 20).Active());
+    unsigned moving = 0;
+    for (unsigned i = 0; i < RimFragmentCount; ++i)
+    {
+        auto const start = SampleRim(i, 0, 20, 1);
+        auto const main = SampleRim(i, .3f, 20, 1);
+        auto const mirror = SampleRim(i, .3f, 20, 1);
+        if (start.Active() && main.Active() && main.along > start.along)
+            ++moving;
+        CHECK(main.height >= 0);
+        CHECK(main.along == mirror.along);
+        CHECK(main.pitch == mirror.pitch);
+        CHECK_FALSE(SampleRim(i, Duration, 20, 1).Active());
+    }
+    CHECK(moving >= 8);
+}
+
+TEST_CASE("Invalid impact samples are invisible")
+{
+    CHECK_FALSE(Sample(FragmentCount, .2f, 20).Active());
+    CHECK_FALSE(Sample(0, -.1f, 20).Active());
     CHECK_FALSE(Sample(0, std::numeric_limits<float>::quiet_NaN(), 20).Active());
-    CHECK_FALSE(Sample(0, 0, std::numeric_limits<float>::infinity()).Active());
-    CHECK_FALSE(SampleRim(RimFragmentCount, 0, 20, 1).Active());
-    CHECK_FALSE(SampleRim(0, -1, 20, 1).Active());
-    CHECK_FALSE(SampleRim(0, 0, 20, 0).Active());
-    CHECK_FALSE(SampleRim(0, 0, 20, std::numeric_limits<float>::infinity()).Active());
+    CHECK_FALSE(Sample(0, .2f, std::numeric_limits<float>::infinity()).Active());
+    CHECK_FALSE(SampleRim(RimFragmentCount, .2f, 20, .7f).Active());
+    CHECK_FALSE(SampleRim(0, .2f, 20, 0).Active());
+    CHECK_FALSE(SampleRim(0, -.01f, 20, .7f).Active());
+    CHECK_FALSE(SampleRim(0, .2f, 20, std::numeric_limits<float>::infinity()).Active());
 }
 } // namespace

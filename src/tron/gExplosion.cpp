@@ -645,7 +645,7 @@ void gExplosion::Render(const eCamera *cam){
         // footprint as the piece rises, conserving its integrated intensity.
         static float const ring[8][2] = {
             {1, 0}, {.707f, .707f}, {0, 1}, {-.707f, .707f}, {-1, 0}, {-.707f, -.707f}, {0, -1}, {.707f, -.707f}};
-        bool const localImage = sr_alphaBlend && !sr_floorMirror && sr_floorDetail == rFLOOR_TEXTURE;
+        bool const localImage = !sr_fastRender && sr_alphaBlend && !sr_floorMirror && sr_floorDetail == rFLOOR_TEXTURE;
         BeginTriangles();
         for (unsigned i = 0; i < fragmentCount; ++i)
         {

@@ -379,23 +379,32 @@ tValue::BasePtr cCockpit::cb_FastestName(void){
     return tValue::BasePtr(new tValue::String(stc_fastestName));
 }
 
-tValue::BasePtr cCockpit::cb_TimeToImpactFront(void){
-    if(m_Type == VIEWPORT_TOP) return tValue::BasePtr(new tValue::Base());
-    eSensor test(m_FocusCycle, m_FocusCycle->Position(), m_FocusCycle->Direction());
-    test.detect(5.*m_FocusCycle->Speed());
-    return tValue::BasePtr(new tValue::Float(test.hit/m_FocusCycle->Speed()));
+// A stopped rider has no finite time to impact. Return the same empty
+// value as a cockpit with no target and avoid querying a zero-length ray.
+static tValue::BasePtr TimeToImpact(gCycle* cycle, int side)
+{
+    if (!cycle || !cycle->Alive() || !(cycle->Speed() > 0))
+        return tValue::BasePtr(new tValue::Base());
+    REAL const speed = cycle->Speed();
+    eCoord const direction = cycle->Direction();
+    eSensor sensor(cycle, cycle->Position(), side ? direction.Turn(0, side) : direction);
+    sensor.detect(5 * speed);
+    return tValue::BasePtr(new tValue::Float(sensor.hit / speed));
 }
-tValue::BasePtr cCockpit::cb_TimeToImpactRight(void){
-    if(m_Type == VIEWPORT_TOP) return tValue::BasePtr(new tValue::Base());
-    eSensor test(m_FocusCycle, m_FocusCycle->Position(), m_FocusCycle->Direction().Turn(0,-1));
-    test.detect(5.*m_FocusCycle->Speed());
-    return tValue::BasePtr(new tValue::Float(test.hit/m_FocusCycle->Speed()));
+
+tValue::BasePtr cCockpit::cb_TimeToImpactFront()
+{
+    return TimeToImpact(m_Type == VIEWPORT_TOP ? nullptr : m_FocusCycle, 0);
 }
-tValue::BasePtr cCockpit::cb_TimeToImpactLeft(void){
-    if(m_Type == VIEWPORT_TOP) return tValue::BasePtr(new tValue::Base());
-    eSensor test(m_FocusCycle, m_FocusCycle->Position(), m_FocusCycle->Direction().Turn(0,1));
-    test.detect(5.*m_FocusCycle->Speed());
-    return tValue::BasePtr(new tValue::Float(test.hit/m_FocusCycle->Speed()));
+
+tValue::BasePtr cCockpit::cb_TimeToImpactRight()
+{
+    return TimeToImpact(m_Type == VIEWPORT_TOP ? nullptr : m_FocusCycle, -1);
+}
+
+tValue::BasePtr cCockpit::cb_TimeToImpactLeft()
+{
+    return TimeToImpact(m_Type == VIEWPORT_TOP ? nullptr : m_FocusCycle, 1);
 }
 
 tValue::BasePtr cCockpit::cb_CurrentSong(void){

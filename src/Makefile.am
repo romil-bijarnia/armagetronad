@@ -318,6 +318,7 @@ endif
 
 if BUILDTESTS
 unit_tests_SOURCES = thirdparty/doctest/doctest.h \
+    tron/cockpit/cCockpit.cpp \
 	test/MockConsole.h test/Statics.h \
 	test/ConfItemTempValue.h test/ConfItemTempValue.cpp \
 	test/eCoord_test.cpp test/eGameObject_test.cpp test/tArray_test.cpp \
@@ -344,7 +345,7 @@ unit_tests_SOURCES = thirdparty/doctest/doctest.h \
 	test/CodingStyle.h test/CodingStyle.cpp test/CodingStyle_test.cpp \
 	test/unit_tests_main.cpp \
     test/gLightwallAttachment_test.cpp test/gLightcycleMotion_test.cpp \
-    test/eCameraMotion_test.cpp test/gImpactAnimation_test.cpp \
+    test/eCameraMotion_test.cpp test/gImpactAnimation_test.cpp test/gCycleMovement_test.cpp \
     test/gLightcycleAsset_test.cpp test/gGraphicsStyle_test.cpp test/gCycleVisuals_test.cpp \
     test/rBloom_test.cpp tron/gFloor.cpp
 unit_tests_CXXFLAGS =$(libtron_a_CXXFLAGS) -iquote @srcdir@/thirdparty/doctest

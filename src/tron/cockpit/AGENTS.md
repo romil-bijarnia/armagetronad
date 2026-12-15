@@ -49,3 +49,5 @@ The cockpit system is a key part of the game's immersive experience, providing t
 - Integrated with game loop and rendering pipeline
 
 Label faces can opt into undistorted text with `preserveAspect="true"`. Align the glyph baseline to whole pixels after correcting for the square cockpit viewport. Leave other faces at their original scale and positions.
+
+The impact callbacks return empty values for missing, dead or stationary cycles. Keep sensor data subject to `FORBID_COCKPIT_DATA`.

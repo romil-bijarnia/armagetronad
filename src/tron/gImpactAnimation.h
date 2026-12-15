@@ -45,7 +45,6 @@ inline Flight Fall(float start, float velocity, float time)
 {
     constexpr float gravity = 9.6f;
     constexpr float restitution = .28f;
-    start = std::max(0.f, start);
     float const landingSpeed = std::sqrt(velocity * velocity + 2 * gravity * start);
     float const landing = (velocity + landingSpeed) / gravity;
     if (time < landing)
@@ -53,8 +52,6 @@ inline Flight Fall(float start, float velocity, float time)
 
     float const rebound = landingSpeed * restitution;
     float const elapsed = std::min(time - landing, 2 * rebound / gravity);
-    // The clock for translation and rotation stops at the second landing.
-    // Opacity still follows the actual age of the fragment.
     return {std::max(0.f, elapsed * (rebound - .5f * gravity * elapsed)), landing + elapsed * restitution};
 }
 
@@ -88,9 +85,9 @@ inline Fragment Sample(unsigned index, float age, float speed)
     f.across = (j - .5f) * .70f + (j - .5f) * launch * (3.2f + speed * .022f);
     f.fade = 1 - t / life;
     float const grain = Hash(index * 7 + 5);
-    // Keep the contact point fixed while the settled shard fades.
-    float const length = index < 18 ? .095f + .068f * grain : fine ? .012f + .036f * grain
+    float const size = index < 18 ? .095f + .068f * grain : fine ? .012f + .036f * grain
                                                                  : .045f + .061f * grain;
+    float const length = size * std::min(1.f, 4.f * f.fade);
     float const width = length * (.22f + .58f * Hash(index + 3401));
     float const thickness = length * (.095f + .23f * Hash(index + 4109));
     // Each flake has three broken edges and a shallow bevel on both sides.
