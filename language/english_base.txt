@@ -2376,6 +2376,8 @@ screen_mode_menu_help		Screen resolution and stuff.
 
 preferences_menu		Preferences
 graphics_style_text                     Graphics Style
+floor_reflections_text                  Floor Reflections
+floor_reflections_help                  Reflect bikes, trails and arena walls on the floor. Turn off for higher frame rates. Fine-tune Floor Mirror in Detail Settings.
 graphics_style_help                     Switch the bike, arena, trails, cockpit and default camera motion. Your display resolution and frame rate settings stay unchanged.
 graphics_style_classic_text             Classic
 graphics_style_classic_help             Original Armagetron bikes, grid and trails.

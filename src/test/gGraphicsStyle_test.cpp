@@ -115,21 +115,24 @@ TEST_CASE("Legacy keeps the original smooth Custom camera and Classic uses Stand
     CHECK(fixture.Value("CAMERA_CUSTOM_MOTION") == "0");
 }
 
-TEST_CASE("Legacy uses sharp reflections by default and respects saved softness")
+TEST_CASE("Legacy floor reflections are opt-in and preserve the saved mirror settings")
 {
     StyleFixture fixture;
     sg_SelectGraphicsStyle(0);
+    fixture.Set("FLOOR_MIRROR", "2");
     fixture.Set("FLOOR_REFLECTION_SOFTNESS", "0.45");
     sg_SelectGraphicsStyle(1);
-    CHECK(fixture.Value("FLOOR_MIRROR") == "2");
+    CHECK(fixture.Value("FLOOR_MIRROR") == "0");
     CHECK(std::stof(fixture.Value("FLOOR_REFLECTION_SOFTNESS")) == doctest::Approx(0));
 
     tCallbackConfigLoad::Exec(tConfigLoadPhase::Begin);
-    std::istringstream user("GRAPHICS_STYLE 1\nGRAPHICS_PREF_FLOOR_REFLECTION_SOFTNESS 0.25\n");
+    std::istringstream user("GRAPHICS_STYLE 1\nGRAPHICS_PREF_FLOOR_MIRROR 2\n"
+                            "GRAPHICS_PREF_FLOOR_REFLECTION_SOFTNESS 0.25\n");
     tConfItemBase::LoadAll(user);
     tCallbackConfigLoad::Exec(tConfigLoadPhase::User);
     tCallbackConfigLoad::Exec(tConfigLoadPhase::Defaults);
     tCallbackConfigLoad::Exec(tConfigLoadPhase::Complete);
+    CHECK(fixture.Value("FLOOR_MIRROR") == "2");
     CHECK(std::stof(fixture.Value("FLOOR_REFLECTION_SOFTNESS")) == doctest::Approx(.25));
 }
 
@@ -157,7 +160,7 @@ TEST_CASE("Appearance preferences survive loading resource defaults and explicit
     StyleFixture fixture;
     fixture.Set("BLACKLIGHT_VISUALS", "0");
     sg_SelectGraphicsStyle(1);
-    fixture.Set("FLOOR_MIRROR", "0");
+    fixture.Set("FLOOR_MIRROR", "2");
     fixture.Set("BLOOM_INTENSITY", "0.73");
     fixture.Set("GRID_SIZE", "31");
     fixture.Set("COCKPIT_FILE", "Local/custom-1.0.aacockpit.xml");
@@ -165,6 +168,7 @@ TEST_CASE("Appearance preferences survive loading resource defaults and explicit
     REQUIRE(saved.find("GRAPHICS_PREF_BLOOM_INTENSITY") != std::string::npos);
 
     fixture.Set("GRAPHICS_STYLE", "-1");
+    fixture.Set("FLOOR_MIRROR", "0");
     fixture.Set("BLACKLIGHT_VISUALS", "0");
     fixture.Set("BLOOM_INTENSITY", "0.5");
     fixture.Set("GRID_SIZE", "1");
@@ -175,7 +179,7 @@ TEST_CASE("Appearance preferences survive loading resource defaults and explicit
     // Texture packs set these after user.cfg in the real startup sequence.
     fixture.Set("GRID_SIZE", "1");
     tCallbackConfigLoad::Exec(tConfigLoadPhase::Defaults);
-    CHECK(fixture.Value("FLOOR_MIRROR") == "0");
+    CHECK(fixture.Value("FLOOR_MIRROR") == "2");
     CHECK(std::stof(fixture.Value("BLOOM_INTENSITY")) == doctest::Approx(.73));
     CHECK(fixture.Value("GRID_SIZE") == "31");
     CHECK(fixture.Value("COCKPIT_FILE") == "Local/custom-1.0.aacockpit.xml");

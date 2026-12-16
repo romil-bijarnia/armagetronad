@@ -57,4 +57,4 @@ The configuration files use a custom format with `SETTING_NAME value` syntax, su
 
 Legacy defaults to Smooth, which keeps the original Custom view geometry and turn response. Chase is opt-in. The Custom camera inherits `CAMERA_CUSTOM_MOTION` from the preset. Each `CUSTOM_CAMERA_MOTION_1` through `CUSTOM_CAMERA_MOTION_4` setting accepts -1 (inherit), 0 (Standard), 1 (Smooth) or 2 (Chase).
 
-The Legacy preset reflects walls and objects directly on polished glass. Zero softness avoids the extra copy and blur. A positive saved softness still selects the filtered path. Keep the glow threshold above the floor seams so the brighter rim lights and trails remain distinct. Saved appearance choices still take precedence.
+Both presets start with floor reflections off. The Display Settings switch enables reflections of objects and walls on polished glass. Zero softness avoids the extra copy and blur. A positive saved softness still selects the filtered path. Keep the glow threshold above the floor seams so the brighter rim lights and trails remain distinct. Saved appearance choices still take precedence.

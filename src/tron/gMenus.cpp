@@ -78,6 +78,31 @@ static uMenuItemSubmenu smp(&sg_screenMenu,&screen_menu_prefs,
 static uMenuItemFunction smm(&sg_screenMenu,"$screen_mode_menu",
                              "$screen_mode_menu_help", sg_ScreenModeMenu );
 
+// Share the actual mirror mode with Detail Settings and the graphics presets.
+class gFloorReflectionToggle final : public uMenuItem
+{
+public:
+    explicit gFloorReflectionToggle(uMenu* menu)
+        : uMenuItem(menu, "$floor_reflections_help") {}
+
+    void Render(REAL x, REAL y, REAL alpha, bool selected) override
+    {
+        DisplayText(x - REAL(.02), y, tOutput("$floor_reflections_text"), selected, alpha, 1);
+        DisplayText(x + REAL(.02), y, tOutput(sr_floorMirror == rMIRROR_OFF ?
+                    "$menuitem_toggle_off" : "$menuitem_toggle_on"), selected, alpha, -1);
+    }
+
+    void Enter() override
+    {
+        sr_floorMirror = sr_floorMirror == rMIRROR_OFF ? rMIRROR_WALLS : rMIRROR_OFF;
+        st_SaveConfig();
+    }
+
+    void LeftRight(int) override { Enter(); }
+};
+
+static gFloorReflectionToggle sg_floorReflections(&sg_screenMenu);
+
 static int sg_menuGraphicsStyle = 0;
 
 static void sg_RefreshGraphicsStyleMenu()

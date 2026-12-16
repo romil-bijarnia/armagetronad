@@ -57,5 +57,6 @@ Language files typically contain key-value pairs mapping string identifiers to t
 - **Context**: Appropriate context for ambiguous terms
 - **Updates**: Coordination between code changes and translation updates
 - **New Languages**: Process for adding support for new languages
+- Keep the Display Settings label `floor_reflections_text` and its help distinct from the detailed Floor Mirror mode names.
 - Custom camera motion choices use the `camera_motion_*` strings in `english_base.txt`. The menu only changes the local Custom view. Keep `player_camera_mercam_*` separate from `player_camera_server_custom_*`.
 - `cycle_engine_sound_help` describes the local engine toggle and its effect on newly spawned cycles.
